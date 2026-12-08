@@ -1,0 +1,127 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach installer to (e.g. v1.0.2; defaults to v<package.json version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Download libmpv-2.dll
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = gh release view -R shinchiro/mpv-winbuild-cmake --json assets --jq '.assets[] | select(.name | test("^mpv-dev-x86_64-[0-9]+-git-.*\\.7z$")) | .url'
+          $url = ($assets | Select-Object -First 1).Trim()
+          if (-not $url) { throw "Could not find mpv-dev-x86_64 asset in shinchiro/mpv-winbuild-cmake" }
+          Write-Host "Downloading $url"
+          New-Item -ItemType Directory -Force -Path vendor/mpv, temp-mpv | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile temp-mpv/mpv-dev.7z
+          7z e temp-mpv/mpv-dev.7z -otemp-mpv libmpv-2.dll -r -y
+          $dll = Get-ChildItem temp-mpv -Filter libmpv-2.dll -Recurse | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll not found in archive" }
+          Copy-Item $dll.FullName vendor/mpv/libmpv-2.dll -Force
+          Remove-Item temp-mpv -Recurse -Force
+          Get-Item vendor/mpv/libmpv-2.dll
+
+      - name: Render icons
+        run: node scripts/render-icons.mjs
+
+      - name: Check frontend & core tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm run check
+          Push-Location src-tauri
+          try { cargo test -p medore-core } finally { Pop-Location }
+
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Host "Building signed updater artifacts + NSIS installer"
+            npx tauri build --bundles nsis
+          } else {
+            Write-Host "No TAURI_SIGNING_PRIVATE_KEY secret set; building NSIS installer without updater signature"
+            Set-Content -Path tauri.ci.override.json -Value '{"bundle":{"createUpdaterArtifacts":false}}'
+            try {
+              npx tauri build --bundles nsis --config tauri.ci.override.json
+            } finally {
+              Remove-Item tauri.ci.override.json -ErrorAction SilentlyContinue
+            }
+          }
+          Get-ChildItem src-tauri/target/release/bundle/nsis
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: medore-windows-nsis
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.sig
+
+      - name: Attach installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $env:GITHUB_REF_NAME
+          } elseif ($env:INPUT_TAG) {
+            $env:INPUT_TAG
+          } else {
+            $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            "v$v"
+          }
+          Write-Host "Target release tag: $tag"
+          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Include *.exe,*.sig -File | ForEach-Object { $_.FullName })
+          if (-not $files.Count) { throw "No installer files found to upload" }
+
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if (-not $exists) {
+            gh release create $tag --title "MEDORE $($tag.TrimStart('v'))" --generate-notes
+          }
+          gh release upload $tag @files --clobber
