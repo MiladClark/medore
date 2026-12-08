@@ -118,5 +118,36 @@ export function extOf(p: string): string {
 export const isSubtitle = (p: string) => SUB_EXTS.includes(extOf(p)) && extOf(p) !== "zip";
 export const isMedia = (p: string) => VIDEO_EXTS.includes(extOf(p)) || AUDIO_EXTS.includes(extOf(p));
 export const isAudio = (p: string) => AUDIO_EXTS.includes(extOf(p));
+export const isUrl = (p: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(p.trim()) && !/^file:\/\//i.test(p.trim());
 export const fileName = (p: string) => p.split(/[\\/]/).pop() || p;
 export const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, "");
+
+/** Clean and validate a user-entered stream/video URL; returns null if invalid. */
+export function normalizeMediaUrl(raw: string): string | null {
+  let s = raw
+    .trim()
+    .replace(/^["'<]+|["'>]+$/g, "")
+    .trim();
+  if (!s) return null;
+  if (/^file:\/\//i.test(s) || /^[a-zA-Z]:[\\/]/.test(s) || s.startsWith("\\\\") || s.startsWith("/")) {
+    return null;
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+    if (
+      /^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}([:/?#]|$)/.test(s) ||
+      /^localhost(:\d+)?([/?#]|$)/i.test(s) ||
+      /^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/?#]|$)/.test(s)
+    ) {
+      s = "https://" + s;
+    } else {
+      return null;
+    }
+  }
+  try {
+    const u = new URL(s);
+    if (!u.hostname && !u.pathname) return null;
+    return /\s/.test(s) ? u.href : s;
+  } catch {
+    return null;
+  }
+}

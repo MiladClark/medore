@@ -189,11 +189,12 @@ export function videoItems(): MenuItem[] {
   ];
 }
 
-export function moreItems(opts: { onInfo: () => void; onQueue: () => void; onShortcuts: () => void; onSettings: () => void }): MenuItem[] {
+export function moreItems(opts: { onInfo: () => void; onQueue: () => void; onShortcuts: () => void; onSettings: () => void; onOpenLink?: () => void }): MenuItem[] {
   const loop = player.p["loop-file"];
   const ab = player.p["ab-loop-a"] != null && player.p["ab-loop-a"] !== "no";
   return [
     { label: t("Open file…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    ...(opts.onOpenLink ? [{ label: t("Open link…"), icon: "link", hint: "Ctrl+U", onSelect: opts.onOpenLink }] : []),
     { label: t("Add to queue…"), icon: "list-plus", onSelect: () => pickMedia("append") },
     { label: t("Add subtitle file…"), icon: "captions", onSelect: pickSubtitle },
     { separator: true },
@@ -215,7 +216,7 @@ export function moreItems(opts: { onInfo: () => void; onQueue: () => void; onSho
   ];
 }
 
-export function contextItems(opts: { onInfo: () => void; onQueue: () => void; onShortcuts: () => void; onSettings: () => void }): MenuItem[] {
+export function contextItems(opts: { onInfo: () => void; onQueue: () => void; onShortcuts: () => void; onSettings: () => void; onOpenLink?: () => void }): MenuItem[] {
   return [
     { label: P.paused ? t("Play") : t("Pause"), icon: P.paused ? "play" : "pause", hint: t("Space"), onSelect: act.togglePause },
     { label: t("Next"), icon: "skip-forward", hint: "Shift+N", disabled: P.playlistPos >= P.playlist.length - 1, onSelect: act.next },
@@ -234,6 +235,7 @@ export function contextItems(opts: { onInfo: () => void; onQueue: () => void; on
     { label: t("Queue"), icon: "list-video", hint: "Q", onSelect: opts.onQueue },
     { label: t("Media info"), icon: "info", hint: "I", onSelect: opts.onInfo },
     { label: t("Open file…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    ...(opts.onOpenLink ? [{ label: t("Open link…"), icon: "link", hint: "Ctrl+U", onSelect: opts.onOpenLink }] : []),
     { label: t("Back to library"), icon: "arrow-left", hint: "Backspace", onSelect: act.back },
     { label: t("Settings"), icon: "settings", onSelect: opts.onSettings },
   ];

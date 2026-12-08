@@ -345,6 +345,9 @@ impl Player {
             let v = json!({ "title": if tag_title && n.kind != "episode" { title.clone() } else { t }, "sub": sub });
             self.st.lock().props.insert("medore-title".into(), v.clone());
             self.emit_prop("medore-title", &v);
+        } else {
+            self.st.lock().props.remove("medore-title");
+            self.emit_prop("medore-title", &Value::Null);
         }
         let pos = self.mpv.get_f64("time-pos").unwrap_or(0.0);
         let shown = self.display_title().unwrap_or_else(|| title.clone());

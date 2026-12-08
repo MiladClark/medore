@@ -5,10 +5,10 @@
   import PosterCard from "../PosterCard.svelte";
   import { lib, continueWatching, recentlyAdded, shows, nextUp, fraction, watched, posterFor, posterKeyMovie, recentFiles } from "../../lib/library.svelte";
   import { playItem, playPath, itemMenu } from "../../lib/play";
-  import { api, fileName } from "../../lib/api";
+  import { api, fileName, isUrl } from "../../lib/api";
   import { t, num } from "../../lib/i18n.svelte";
   import { duration, episodeTag, clock } from "../../lib/format";
-  import { openMenu } from "../../lib/ui.svelte";
+  import { openMenu, openLinkPrompt, toast } from "../../lib/ui.svelte";
   import { go } from "../../lib/nav.svelte";
   import { pickMedia } from "../../lib/menus";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -32,6 +32,13 @@
     const d = await openDialog({ directory: true, multiple: false });
     if (typeof d === "string") await api.libraryAddFolder(d);
   }
+
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard?.writeText(url);
+      toast(t("Link copied"), { icon: "link" });
+    } catch {}
+  }
 </script>
 
 <div class="hero">
@@ -47,6 +54,7 @@
     <div class="acts">
       <button class="btn primary" onclick={addFolder}><Icon name="folder-plus" size={17} />{t("Add a folder")}</button>
       <button class="btn secondary" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={17} />{t("Open a file")}</button>
+      <button class="btn secondary link-trigger" onclick={openLinkPrompt}><Icon name="link" size={17} />{t("Open a link")}</button>
     </div>
   </div>
 {/if}
@@ -68,7 +76,9 @@
               : [
                   { label: t("Resume"), icon: "play", onSelect: () => api.open([c.path]) },
                   { label: t("Remove from history"), icon: "history", onSelect: () => api.libraryForget([c.id]) },
-                  { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(c.path) },
+                  isUrl(c.path)
+                    ? { label: t("Copy link"), icon: "link", onSelect: () => copyLink(c.path) }
+                    : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(c.path) },
                 ],
             { x: e.clientX, y: e.clientY },
           )}
@@ -140,7 +150,9 @@
             [
               { label: t("Play"), icon: "play", onSelect: () => api.open([r.path]) },
               { label: t("Remove from history"), icon: "history", onSelect: () => api.libraryForget([r.id]) },
-              { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(r.path) },
+              isUrl(r.path)
+                ? { label: t("Copy link"), icon: "link", onSelect: () => copyLink(r.path) }
+                : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(r.path) },
             ],
             { x: e.clientX, y: e.clientY },
           )}
@@ -188,6 +200,8 @@
   }
   .acts {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 10px;
   }
 </style>

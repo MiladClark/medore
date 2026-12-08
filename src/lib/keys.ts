@@ -11,6 +11,7 @@ export interface KeyHost {
   toggleInfo: () => void;
   toggleShortcuts: () => void;
   openSettings: () => void;
+  openLink?: () => void;
   osd: (text: string) => void;
 }
 
@@ -39,6 +40,7 @@ export const SHORTCUTS: [string, string][] = [
   ["Q", "Queue"],
   ["I", "Media info"],
   ["Ctrl + O", "Open file"],
+  ["Ctrl + U", "Open link"],
   ["F1 or ?", "Keyboard shortcuts"],
 ];
 
@@ -52,6 +54,7 @@ export function handlePlayerKey(e: KeyboardEvent, host: KeyHost): boolean {
   let handled = true;
   if (ctrl) {
     if (k === "o" || k === "O") pickMedia("replace");
+    else if ((k === "u" || k === "U") && host.openLink) host.openLink();
     else if (k === ",") host.openSettings();
     else handled = false;
   } else if (e.altKey) {

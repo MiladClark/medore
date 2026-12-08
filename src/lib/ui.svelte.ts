@@ -39,11 +39,27 @@ export interface Toast {
 export const ui = $state({
   menu: null as MenuRequest | null,
   toasts: [] as Toast[],
+  linkOpen: false,
 });
 
 let seq = 1;
 
+export function openLinkPrompt() {
+  ui.menu = null;
+  ui.linkOpen = true;
+}
+
+export function closeLinkPrompt() {
+  ui.linkOpen = false;
+}
+
+export function toggleLinkPrompt() {
+  if (ui.linkOpen) closeLinkPrompt();
+  else openLinkPrompt();
+}
+
 export function openMenu(items: MenuSource, at: { x: number; y: number } | { anchor: DOMRect; align?: "start" | "end" | "center"; above?: boolean }, minWidth?: number) {
+  ui.linkOpen = false;
   if ("anchor" in at) {
     ui.menu = { items, x: 0, y: 0, anchor: at.anchor, align: at.align ?? "start", above: at.above, minWidth, id: seq++ };
   } else {

@@ -5,6 +5,7 @@
   import MenuHost from "../components/MenuHost.svelte";
   import Toasts from "../components/Toasts.svelte";
   import ShortcutsHelp from "../components/ShortcutsHelp.svelte";
+  import LinkPopover from "../components/LinkPopover.svelte";
   import NowPlaying from "./NowPlaying.svelte";
   import Home from "./pages/Home.svelte";
   import Movies from "./pages/Movies.svelte";
@@ -22,7 +23,7 @@
   import { t, num } from "../lib/i18n.svelte";
   import { handlePlayerKey } from "../lib/keys";
   import { pickMedia } from "../lib/menus";
-  import { toast } from "../lib/ui.svelte";
+  import { toast, ui, openLinkPrompt, closeLinkPrompt, toggleLinkPrompt } from "../lib/ui.svelte";
 
   let scrollEl: HTMLElement;
   let searchEl: HTMLInputElement;
@@ -54,16 +55,28 @@
   function key(e: KeyboardEvent) {
     if (player.mode) {
       // the video covers this window; it still gets the keys when focused
-      handlePlayerKey(e, { toggleQueue() {}, toggleInfo() {}, toggleShortcuts: () => (help = !help), openSettings: () => api.uiPlayer(false), osd() {} });
+      handlePlayerKey(e, {
+        toggleQueue() {},
+        toggleInfo() {},
+        toggleShortcuts: () => (help = !help),
+        openSettings: () => api.uiPlayer(false),
+        openLink: () => {
+          api.uiPlayer(false);
+          openLinkPrompt();
+        },
+        osd() {},
+      });
       return;
     }
     const ctrl = e.ctrlKey || e.metaKey;
     const typing = (e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA";
     if (ctrl && (e.key === "o" || e.key === "O")) pickMedia("replace");
+    else if (ctrl && (e.key === "u" || e.key === "U")) openLinkPrompt();
     else if (ctrl && (e.key === "f" || e.key === "F")) searchEl?.focus();
     else if (ctrl && e.key === ",") go("settings");
     else if ((e.altKey && e.key === "ArrowLeft") || (e.key === "Backspace" && !typing)) back();
     else if (e.key === "F1") help = !help;
+    else if (e.key === "Escape" && ui.linkOpen) closeLinkPrompt();
     else if (e.key === "Escape" && typing) {
       (e.target as HTMLInputElement).blur();
       if (nav.page === "search") onSearch("");
@@ -81,6 +94,7 @@
     const start = (settings.v["general.start_page"] as Page) || "home";
     if (start !== "home") root(start);
     on<{ page: Page }>("app://navigate", ({ page }) => go(page));
+    on("app://open-link", () => openLinkPrompt());
     on<string[]>("app://dropped", async (paths) => {
       dragging = false;
       if (!paths.length) return;
@@ -172,7 +186,13 @@
         {#if nav.query}<button class="clear" aria-label={t("Clear")} onclick={() => onSearch("")}><Icon name="x" size={15} /></button>{/if}
       </div>
       <div class="grow"></div>
-      <button class="btn primary sm" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} />{t("Open file")}</button>
+      <div class="topbar-actions">
+        <button class="btn secondary sm link-trigger" class:active={ui.linkOpen} title={t("Open link") + " (Ctrl+U)"} onclick={toggleLinkPrompt}>
+          <Icon name="link" size={15} />{t("Open link")}
+        </button>
+        <button class="btn primary sm" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} />{t("Open file")}</button>
+        {#if ui.linkOpen}<LinkPopover onclose={closeLinkPrompt} />{/if}
+      </div>
     </div>
 
     <div class="scroll" bind:this={scrollEl}>
@@ -350,6 +370,17 @@
   .topbar .icon-btn:disabled {
     opacity: 0.3;
     pointer-events: none;
+  }
+  .topbar-actions {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .link-trigger.active {
+    background: var(--bg-hover);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
   }
   .search {
     position: relative;

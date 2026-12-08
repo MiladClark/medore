@@ -105,6 +105,7 @@
       onQueue: () => (panel = panel === "queue" ? null : "queue"),
       onShortcuts: () => (help = !help),
       onSettings: openSettings,
+      onOpenLink: openLink,
     };
   }
   function context(e: MouseEvent) {
@@ -122,6 +123,11 @@
   }
   async function openSettings() {
     await emit("app://navigate", { page: "settings" });
+    if (!P.paused && P.hasVideo) act.pause();
+    act.back();
+  }
+  async function openLink() {
+    await emit("app://open-link");
     if (!P.paused && P.hasVideo) act.pause();
     act.back();
   }
@@ -145,6 +151,7 @@
       toggleInfo: () => (panel = panel === "info" ? null : "info"),
       toggleShortcuts: () => (help = !help),
       openSettings,
+      openLink,
       osd,
     });
   }
