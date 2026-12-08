@@ -113,7 +113,7 @@ jobs:
             "v$v"
           }
           Write-Host "Target release tag: $tag"
-          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Include *.exe,*.sig -File | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis -File | Where-Object { $_.Extension -in '.exe', '.sig' } | ForEach-Object { $_.FullName })
           if (-not $files.Count) { throw "No installer files found to upload" }
 
           $ErrorActionPreference = 'Continue'
