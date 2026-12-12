@@ -2,18 +2,32 @@
 # without the source code: only Node.js and the signing key are needed.
 #
 #   irm https://raw.githubusercontent.com/mohamadrezasaberian18-lab/medore/main/scripts/sign-installer.ps1 -OutFile sign-installer.ps1
-#   powershell -ExecutionPolicy Bypass -File sign-installer.ps1 [-Installer <path>] [-Notes "..."]
+#   powershell -ExecutionPolicy Bypass -File sign-installer.ps1 [-Installer <path>] [-Key <path>] [-Notes "..."]
 #
 # Without -Installer it takes the newest MEDORE_*_x64-setup*.exe in Downloads.
 # Makes a folder in Downloads with the three files to upload to the GitHub
 # release v<version>: the setup .exe, its .sig and latest.json.
-# The key must be at %USERPROFILE%\.tauri\medore-updater.key, where
-# release.ps1 reads it; installed copies only accept updates signed with it.
-param([string]$Installer = '', [string]$Notes = '')
+# The key is read from %USERPROFILE%\.tauri\medore-updater.key, where
+# release.ps1 reads it, or from -Key. Installed copies only accept updates
+# signed with MEDORE's key, so a signature made with any other is refused.
+param(
+    [string]$Installer = '',
+    [string]$Key = '',
+    [string]$Notes = '',
+    # the public key in src-tauri/tauri.conf.json (plugins > updater > pubkey)
+    [string]$PublicKey = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1NzM1QUZGMzc0MDRCOTkKUldTWlMwQTMvMXB6WldFcUt2ZWNRL0pzcXl1S3NTTSsxbE5IckZVNGUzV1pkS3I1ZGRTUzZMTTMK'
+)
 $ErrorActionPreference = 'Stop'
 
-$key = Join-Path (Join-Path $env:USERPROFILE '.tauri') 'medore-updater.key'
-if (-not (Test-Path $key)) { throw "The signing key is not on this PC (looked for $key)." }
+# the 8-byte key id inside a public key or a signature (both base64 text)
+function Get-KeyId([string]$b64) {
+    $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64.Trim()))
+    $bytes = [Convert]::FromBase64String(($text -split "`n")[1].Trim())
+    return [BitConverter]::ToString($bytes, 2, 8)
+}
+
+$key = if ($Key) { $Key } else { Join-Path (Join-Path $env:USERPROFILE '.tauri') 'medore-updater.key' }
+if (-not (Test-Path $key)) { throw "The signing key is not at $key. If it is somewhere else, pass its path with -Key." }
 if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
     throw 'Node.js is needed. Install it with:  winget install OpenJS.NodeJS.LTS  then open a new PowerShell window and run this again.'
 }
@@ -46,6 +60,10 @@ try {
 } finally { Pop-Location }
 $sig = "$exePath.sig"
 if (-not (Test-Path $sig)) { throw "No signature was made: $sig" }
+if ((Get-KeyId (Get-Content $sig -Raw)) -ne (Get-KeyId $PublicKey)) {
+    Remove-Item $sig
+    throw "This is not MEDORE's signing key ($key): installed copies would refuse an update signed with it."
+}
 
 # latest.json: what installed copies read to find and check this update
 $latest = [ordered]@{
