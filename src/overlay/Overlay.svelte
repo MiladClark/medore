@@ -9,15 +9,16 @@
   import Toasts from "../components/Toasts.svelte";
   import Slider from "../components/Slider.svelte";
   import ShortcutsHelp from "../components/ShortcutsHelp.svelte";
+  import OpenLink from "../components/OpenLink.svelte";
   import Timeline from "./Timeline.svelte";
   import QueuePanel from "./QueuePanel.svelte";
   import InfoPanel from "./InfoPanel.svelte";
   import { player, P, act, onPlayerEvent } from "../lib/player.svelte";
   import { settings, reducedMotion } from "../lib/settings.svelte";
-  import { api, isSubtitle, fileName, fileSrc } from "../lib/api";
+  import { api, on, isSubtitle, isUrl, fileName, fileSrc } from "../lib/api";
   import { t, num } from "../lib/i18n.svelte";
   import { clock, episodeTag } from "../lib/format";
-  import { openMenu, ui, toast } from "../lib/ui.svelte";
+  import { openMenu, ui, toast, openLinkDialog, hasLink } from "../lib/ui.svelte";
   import { moreItems, contextItems, subtitleItems, audioItems, speedItems } from "../lib/menus";
   import { handlePlayerKey } from "../lib/keys";
   import { lib } from "../lib/library.svelte";
@@ -59,7 +60,7 @@
     !!nextEntry && !upNextDismissed && settings.v["playback.autoplay_next"] !== false && upNextSeconds > 0 && P.duration > 90 && remaining <= upNextSeconds && remaining > 0.3 && !P.paused,
   );
   const busy = $derived(player.loading || !!player.p["paused-for-cache"] || (!!player.p["seeking"] && !P.paused));
-  const idle = $derived(!visible && !P.paused && !panel && !ui.menu && !help);
+  const idle = $derived(!visible && !P.paused && !panel && !ui.menu && !help && !ui.link);
 
   function poke() {
     visible = true;
@@ -67,7 +68,7 @@
     hideTimer = setTimeout(maybeHide, timeout);
   }
   function maybeHide() {
-    if (P.paused || overControls || scrubbing || ui.menu || panel || help) {
+    if (P.paused || overControls || scrubbing || ui.menu || panel || help || ui.link) {
       hideTimer = setTimeout(maybeHide, timeout);
       return;
     }
@@ -140,13 +141,27 @@
   }
   function key(e: KeyboardEvent) {
     poke();
+    if (ui.link) return; // the dialog has the keyboard
     handlePlayerKey(e, {
       toggleQueue: () => (panel = panel === "queue" ? null : "queue"),
       toggleInfo: () => (panel = panel === "info" ? null : "info"),
       toggleShortcuts: () => (help = !help),
       openSettings,
+      openLink: () => openLinkDialog(),
       osd,
     });
+  }
+
+  // Ctrl+V with a link while playing: offer to play it (or add it to the queue)
+  function paste(e: ClipboardEvent) {
+    if (ui.link) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (!hasLink(text)) return;
+    e.preventDefault();
+    poke();
+    openLinkDialog(text.trim());
   }
 
   // Lift subtitles above the controls while they are visible.
@@ -178,6 +193,8 @@
 
   onMount(() => {
     poke();
+    // Ctrl+U pressed while the library window had the keyboard
+    on("app://open-link", () => openLinkDialog());
     onPlayerEvent((ev) => {
       if (ev.type === "file-loaded") poke();
       if (ev.type === "resumed") {
@@ -207,6 +224,7 @@
     "error.missing": "This file is no longer where it was. It may have been moved, renamed or deleted.",
     "error.share_offline": "The network folder with this file is not reachable right now.",
     "error.network": "MEDORE could not reach this address. Check the connection and the link.",
+    "error.link_format": "This link leads to a web page, not to the video itself. Use the download link of the file, or of its folder.",
     "error.empty": "This file is empty.",
     "error.format": "This file is not a video or audio format MEDORE can play.",
     "error.corrupt": "This file could not be opened. It may be damaged or incomplete (still downloading?).",
@@ -216,7 +234,7 @@
   };
 </script>
 
-<svelte:window bind:innerHeight={winH} onkeydown={key} onmousemove={poke} onpointerdown={poke} />
+<svelte:window bind:innerHeight={winH} onkeydown={key} onmousemove={poke} onpointerdown={poke} onpaste={paste} />
 
 <div
   class="stage"
@@ -249,7 +267,7 @@
   {#if player.error}
     <div class="error" role="alert" onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
       <Icon name="triangle-alert" size={30} />
-      <div class="etitle">{t("Can't play this file")}</div>
+      <div class="etitle">{isUrl(player.error.path ?? "") ? t("Can't play this link") : t("Can't play this file")}</div>
       <div class="etext muted">{t(errorText[player.error.key] ?? errorText["error.generic"])}</div>
       {#if player.error.path}<div class="epath" dir="ltr">{fileName(player.error.path)}</div>{/if}
       <div class="eact">
@@ -362,6 +380,7 @@
 </div>
 
 {#if help}<ShortcutsHelp onclose={() => (help = false)} />{/if}
+{#if ui.link}<OpenLink />{/if}
 <Toasts bottom={visible ? 128 : 32} />
 <MenuHost />
 

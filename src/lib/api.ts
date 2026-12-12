@@ -73,6 +73,8 @@ export const api = {
 
   open: (paths: string[], opts: { start?: number; mode?: "replace" | "append" | "next"; sort?: boolean } = {}) =>
     invoke<number>("player_open", { paths, start: opts.start ?? 0, mode: opts.mode ?? "replace", sort: opts.sort ?? false }),
+  /** Play links from pasted text: videos, folder pages of download sites, subtitle links. */
+  openLinks: (text: string, mode: "replace" | "append" = "replace") => invoke<{ media: number; subs: number }>("player_open_links", { text, mode }),
   cmd: (...args: (string | number)[]) => invoke<void>("player_command", { args: args.map(String) }),
   set: (name: string, value: Json) => invoke<void>("player_set", { name, value }),
   get: (name: string) => invoke<Json>("player_get", { name }),
@@ -118,5 +120,20 @@ export function extOf(p: string): string {
 export const isSubtitle = (p: string) => SUB_EXTS.includes(extOf(p)) && extOf(p) !== "zip";
 export const isMedia = (p: string) => VIDEO_EXTS.includes(extOf(p)) || AUDIO_EXTS.includes(extOf(p));
 export const isAudio = (p: string) => AUDIO_EXTS.includes(extOf(p));
-export const fileName = (p: string) => p.split(/[\\/]/).pop() || p;
+/** A web address (not a file on this computer). */
+export const isUrl = (p: string) => /^[a-z][a-z0-9+.-]{1,9}:\/\//i.test(p.trim()) && !/^file:/i.test(p.trim());
+/** The file name in a link, decoded: "Dark S01E02.mkv"; the host for a bare address. */
+function urlName(u: string): string {
+  const rest = u.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const seg = rest.replace(/[?#].*$/, "").split("/").slice(1).filter(Boolean).pop();
+  if (!seg) return rest.replace(/[/?#].*$/, "");
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+/** A link without its query (which can hold access keys), for showing. */
+export const plainUrl = (u: string) => u.replace(/[?#].*$/, "");
+export const fileName = (p: string) => (isUrl(p) ? urlName(p) : p.split(/[\\/]/).pop() || p);
 export const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, "");

@@ -5,6 +5,7 @@ pub use medore_core as core;
 mod engine;
 mod icons;
 mod library;
+mod links;
 mod logging;
 pub mod mpv;
 mod paths;
@@ -76,6 +77,7 @@ fn open_from_args(app: &tauri::AppHandle, args: Vec<String>) {
     if let Some(p) = st.player.clone() {
         // libmpv calls never run on the main window thread (see commands::on_main)
         let h = app.clone();
+        let find_subs = st.settings.bool("subs.auto_load");
         std::thread::spawn(move || {
             let subs: Vec<&String> = files.iter().filter(|f| core::formats::is_subtitle(std::path::Path::new(f))).collect();
             if !subs.is_empty() && subs.len() == files.len() {
@@ -85,7 +87,10 @@ fn open_from_args(app: &tauri::AppHandle, args: Vec<String>) {
                 return;
             }
             let mode = if enqueue { "append" } else { "replace" };
-            match p.open(files, 0, mode, true) {
+            // links (from a browser or another app) open like pasted ones
+            let urls = if files.iter().all(|f| core::formats::is_url(f)) { core::links::extract(&files.join("\n")) } else { vec![] };
+            let opened = if urls.is_empty() { p.open(files, 0, mode, true) } else { p.open_links(links::plan(urls, find_subs), mode) };
+            match opened {
                 Ok(_) if !enqueue => {
                     let h2 = h.clone();
                     let _ = h.run_on_main_thread(move || h2.state::<AppState>().ui.set_player(true));
@@ -174,6 +179,7 @@ pub fn run() {
             commands::library_forget,
             commands::library_clear_history,
             commands::player_open,
+            commands::player_open_links,
             commands::player_command,
             commands::player_set,
             commands::player_get,

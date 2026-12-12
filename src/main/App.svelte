@@ -5,6 +5,7 @@
   import MenuHost from "../components/MenuHost.svelte";
   import Toasts from "../components/Toasts.svelte";
   import ShortcutsHelp from "../components/ShortcutsHelp.svelte";
+  import OpenLink from "../components/OpenLink.svelte";
   import NowPlaying from "./NowPlaying.svelte";
   import Home from "./pages/Home.svelte";
   import Movies from "./pages/Movies.svelte";
@@ -22,7 +23,8 @@
   import { t, num } from "../lib/i18n.svelte";
   import { handlePlayerKey } from "../lib/keys";
   import { pickMedia } from "../lib/menus";
-  import { toast } from "../lib/ui.svelte";
+  import { toast, ui, openLinkDialog, hasLink } from "../lib/ui.svelte";
+  import { emit } from "@tauri-apps/api/event";
 
   let scrollEl: HTMLElement;
   let searchEl: HTMLInputElement;
@@ -54,12 +56,21 @@
   function key(e: KeyboardEvent) {
     if (player.mode) {
       // the video covers this window; it still gets the keys when focused
-      handlePlayerKey(e, { toggleQueue() {}, toggleInfo() {}, toggleShortcuts: () => (help = !help), openSettings: () => api.uiPlayer(false), osd() {} });
+      handlePlayerKey(e, {
+        toggleQueue() {},
+        toggleInfo() {},
+        toggleShortcuts: () => (help = !help),
+        openSettings: () => api.uiPlayer(false),
+        openLink: () => emit("app://open-link"), // shown by the player controls
+        osd() {},
+      });
       return;
     }
+    if (ui.link) return; // the dialog has the keyboard
     const ctrl = e.ctrlKey || e.metaKey;
     const typing = (e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA";
     if (ctrl && (e.key === "o" || e.key === "O")) pickMedia("replace");
+    else if (ctrl && (e.key === "u" || e.key === "U" || e.code === "KeyU")) openLinkDialog();
     else if (ctrl && (e.key === "f" || e.key === "F")) searchEl?.focus();
     else if (ctrl && e.key === ",") go("settings");
     else if ((e.altKey && e.key === "ArrowLeft") || (e.key === "Backspace" && !typing)) back();
@@ -74,7 +85,18 @@
   }
 
   function mouse(e: MouseEvent) {
-    if (e.button === 3) back();
+    if (e.button === 3 && !ui.link) back();
+  }
+
+  // Ctrl+V with a link anywhere outside a text box opens it
+  function paste(e: ClipboardEvent) {
+    if (player.mode || ui.link) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (!hasLink(text)) return;
+    e.preventDefault();
+    openLinkDialog(text.trim());
   }
 
   onMount(() => {
@@ -106,7 +128,7 @@
   });
 </script>
 
-<svelte:window onkeydown={key} onmouseup={mouse} />
+<svelte:window onkeydown={key} onmouseup={mouse} onpaste={paste} />
 
 <div class="shell" class:collapsed>
   <aside class="side">
@@ -172,6 +194,7 @@
         {#if nav.query}<button class="clear" aria-label={t("Clear")} onclick={() => onSearch("")}><Icon name="x" size={15} /></button>{/if}
       </div>
       <div class="grow"></div>
+      <button class="btn secondary sm" title={t("Open link") + " (Ctrl+U)"} onclick={() => openLinkDialog()}><Icon name="link" size={16} />{t("Open link")}</button>
       <button class="btn primary sm" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} />{t("Open file")}</button>
     </div>
 
@@ -206,6 +229,7 @@
 {/if}
 
 {#if help}<ShortcutsHelp onclose={() => (help = false)} />{/if}
+{#if ui.link}<OpenLink />{/if}
 <Toasts bottom={showBar ? 92 : 24} />
 <MenuHost />
 

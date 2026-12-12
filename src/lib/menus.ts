@@ -4,7 +4,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, SUB_EXTS, VIDEO_EXTS, AUDIO_EXTS } from "./api";
 import { player, P, act, type Track } from "./player.svelte";
 import { t, num } from "./i18n.svelte";
-import { toast, type MenuItem } from "./ui.svelte";
+import { toast, openLinkDialog, type MenuItem } from "./ui.svelte";
 import { languageName } from "./languages";
 import { settings, set } from "./settings.svelte";
 
@@ -194,6 +194,7 @@ export function moreItems(opts: { onInfo: () => void; onQueue: () => void; onSho
   const ab = player.p["ab-loop-a"] != null && player.p["ab-loop-a"] !== "no";
   return [
     { label: t("Open file…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    { label: t("Open link…"), icon: "link", hint: "Ctrl+U", onSelect: () => openLinkDialog() },
     { label: t("Add to queue…"), icon: "list-plus", onSelect: () => pickMedia("append") },
     { label: t("Add subtitle file…"), icon: "captions", onSelect: pickSubtitle },
     { separator: true },
@@ -234,6 +235,7 @@ export function contextItems(opts: { onInfo: () => void; onQueue: () => void; on
     { label: t("Queue"), icon: "list-video", hint: "Q", onSelect: opts.onQueue },
     { label: t("Media info"), icon: "info", hint: "I", onSelect: opts.onInfo },
     { label: t("Open file…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    { label: t("Open link…"), icon: "link", hint: "Ctrl+U", onSelect: () => openLinkDialog() },
     { label: t("Back to library"), icon: "arrow-left", hint: "Backspace", onSelect: act.back },
     { label: t("Settings"), icon: "settings", onSelect: opts.onSettings },
   ];

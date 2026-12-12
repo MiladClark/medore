@@ -5,10 +5,10 @@
   import PosterCard from "../PosterCard.svelte";
   import { lib, continueWatching, recentlyAdded, shows, nextUp, fraction, watched, posterFor, posterKeyMovie, recentFiles } from "../../lib/library.svelte";
   import { playItem, playPath, itemMenu } from "../../lib/play";
-  import { api, fileName } from "../../lib/api";
+  import { api, fileName, isUrl } from "../../lib/api";
   import { t, num } from "../../lib/i18n.svelte";
   import { duration, episodeTag, clock } from "../../lib/format";
-  import { openMenu } from "../../lib/ui.svelte";
+  import { openMenu, openLinkDialog, copyText, type MenuItem } from "../../lib/ui.svelte";
   import { go } from "../../lib/nav.svelte";
   import { pickMedia } from "../../lib/menus";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -27,6 +27,13 @@
   const empty = $derived(lib.loaded && lib.items.length === 0);
   const hour = new Date().getHours();
   const greeting = $derived(hour < 5 ? t("Good evening") : hour < 12 ? t("Good morning") : hour < 18 ? t("Good afternoon") : t("Good evening"));
+
+  // a file outside the library: show its folder; a link: copy it
+  function whereItem(path: string): MenuItem {
+    return isUrl(path)
+      ? { label: t("Copy link"), icon: "link", onSelect: () => copyText(path, t("Link copied")) }
+      : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(path) };
+  }
 
   async function addFolder() {
     const d = await openDialog({ directory: true, multiple: false });
@@ -47,6 +54,7 @@
     <div class="acts">
       <button class="btn primary" onclick={addFolder}><Icon name="folder-plus" size={17} />{t("Add a folder")}</button>
       <button class="btn secondary" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={17} />{t("Open a file")}</button>
+      <button class="btn secondary" onclick={() => openLinkDialog()}><Icon name="link" size={17} />{t("Open a link")}</button>
     </div>
   </div>
 {/if}
@@ -68,7 +76,7 @@
               : [
                   { label: t("Resume"), icon: "play", onSelect: () => api.open([c.path]) },
                   { label: t("Remove from history"), icon: "history", onSelect: () => api.libraryForget([c.id]) },
-                  { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(c.path) },
+                  whereItem(c.path),
                 ],
             { x: e.clientX, y: e.clientY },
           )}
@@ -140,7 +148,7 @@
             [
               { label: t("Play"), icon: "play", onSelect: () => api.open([r.path]) },
               { label: t("Remove from history"), icon: "history", onSelect: () => api.libraryForget([r.id]) },
-              { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(r.path) },
+              whereItem(r.path),
             ],
             { x: e.clientX, y: e.clientY },
           )}

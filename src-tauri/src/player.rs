@@ -13,10 +13,11 @@ use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter};
 
-use crate::core::subtitles;
-use crate::core::{formats, languages, natsort};
+use crate::core::subtitles::{self, Candidate};
+use crate::core::{formats, languages, links as link_names, natsort};
 use crate::engine;
 use crate::library::Library;
+use crate::links::{self, SubLink};
 use crate::mpv::{self, Event, Mpv};
 use crate::paths;
 use crate::settings::Settings;
@@ -69,6 +70,8 @@ pub struct Player {
     library: Arc<Library>,
     st: Mutex<State>,
     autoplay_cancelled: AtomicBool,
+    /// Subtitle links for videos opened from links, by video link.
+    link_subs: Mutex<HashMap<String, Vec<SubLink>>>,
 }
 
 fn s(v: &Value) -> String {
@@ -98,6 +101,7 @@ impl Player {
             library,
             st: Mutex::new(State::default()),
             autoplay_cancelled: AtomicBool::new(false),
+            link_subs: Mutex::new(HashMap::new()),
         });
         let me = p.clone();
         std::thread::Builder::new().name("mpv-events".into()).spawn(move || me.event_loop()).map_err(|e| e.to_string())?;
@@ -255,7 +259,7 @@ impl Player {
 
     fn on_load(&self) {
         let path = self.mpv.get_string("path").unwrap_or_default();
-        if path.is_empty() || formats::is_url(&path) {
+        if path.is_empty() {
             return;
         }
         let mode = self.settings.str("playback.resume");
@@ -277,9 +281,17 @@ impl Player {
 
     fn on_preloaded(&self) {
         let path = self.mpv.get_string("path").unwrap_or_default();
-        if !path.is_empty() && !formats::is_url(&path) && self.settings.bool("subs.auto_load") {
+        let found: Vec<Candidate> = if formats::is_url(&path) {
+            // given with the link, or found beside it on the server
+            let wanted = self.link_subs.lock().get(&path).cloned().unwrap_or_default();
+            links::subtitles_for(&link_names::pseudo_path(&path), &wanted)
+        } else if !path.is_empty() && self.settings.bool("subs.auto_load") {
+            subtitles::find_external(Path::new(&path), &paths::cache_dir("subs"), true)
+        } else {
+            Vec::new()
+        };
+        if !found.is_empty() {
             let cache = paths::cache_dir("subs");
-            let found = subtitles::find_external(Path::new(&path), &cache, true);
             let persian = self.settings.bool("subs.persian_fix");
             let rtl = self.settings.bool("subs.rtl_ass_auto");
             for c in found.iter().take(16) {
@@ -331,9 +343,17 @@ impl Player {
             st.has_video = has_video;
         }
         self.library.player_busy.store(has_video, Ordering::Release);
-        // A readable title for files outside the library ("The Upside", "2017")
-        if !formats::is_url(&path) {
-            let n = crate::core::naming::parse(Path::new(&path));
+        // A readable title for files outside the library ("The Upside", "2017"),
+        // and for links to files ("Dark", "S01E02")
+        let url = formats::is_url(&path);
+        let named = if url {
+            let name = link_names::file_name(&path);
+            formats::is_media(Path::new(&name)).then(|| (link_names::pseudo_path(&path), name))
+        } else {
+            Some((PathBuf::from(&path), Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()))
+        };
+        if let Some((named_path, file_name)) = named {
+            let n = crate::core::naming::parse(&named_path);
             let (t, sub) = match (n.kind, &n.show) {
                 ("episode", Some(show)) => (
                     show.clone(),
@@ -341,10 +361,15 @@ impl Player {
                 ),
                 _ => (n.title.clone(), n.year.map(|y| y.to_string()).unwrap_or_default()),
             };
-            let tag_title = !title.is_empty() && title != Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            // libmpv's title for a link without a title tag is its decoded name
+            let tag_title = !title.is_empty() && title != file_name && !(url && title.starts_with(&file_name));
             let v = json!({ "title": if tag_title && n.kind != "episode" { title.clone() } else { t }, "sub": sub });
             self.st.lock().props.insert("medore-title".into(), v.clone());
             self.emit_prop("medore-title", &v);
+        } else {
+            // a stream or web video: its own title, not the previous file's
+            self.st.lock().props.remove("medore-title");
+            self.emit_prop("medore-title", &Value::Null);
         }
         let pos = self.mpv.get_f64("time-pos").unwrap_or(0.0);
         let shown = self.display_title().unwrap_or_else(|| title.clone());
@@ -453,19 +478,60 @@ impl Player {
         Ok(list.len())
     }
 
+    /// Play what `links::plan` found. Subtitle links given alone are added
+    /// to what is playing. Returns how many entries were queued.
+    pub fn open_links(&self, plan: links::Plan, mode: &str) -> Result<usize, String> {
+        if plan.media.is_empty() {
+            if plan.loose.is_empty() {
+                return Err(if plan.empty_folders > 0 { "nothing-found" } else { "no-links" }.into());
+            }
+            if !self.st.lock().loaded {
+                return Err("no-video".into());
+            }
+            let added = plan.loose.iter().filter(|s| self.add_subtitle(s).is_ok()).count();
+            return if added > 0 { Ok(0) } else { Err("subtitle-failed".into()) };
+        }
+        {
+            let mut m = self.link_subs.lock();
+            if mode == "replace" || m.len() > 5000 {
+                m.clear();
+            }
+            m.extend(plan.subs);
+        }
+        self.open(plan.media, 0, mode, false)
+    }
+
+    /// Add a subtitle file, or download a subtitle link (an archive adds the
+    /// subtitles inside it), to what is playing.
     pub fn add_subtitle(&self, path: &str) -> Result<(), String> {
+        if formats::is_url(path) {
+            let video = self.st.lock().path.clone();
+            let video = if formats::is_url(&video) { link_names::pseudo_path(&video) } else { PathBuf::from(&video) };
+            let found = links::subtitles_for(&video, &[SubLink { url: path.to_string(), score: 50, strict: false }]);
+            if found.is_empty() {
+                return Err("subtitle-failed".into());
+            }
+            for (i, c) in found.iter().take(16).enumerate() {
+                self.add_subtitle_file(Path::new(&c.path), c.lang.clone(), &c.label, i == 0)?;
+            }
+            return Ok(());
+        }
         let lang = subtitles::tags_from_name(&Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), None)
             .0
             .or_else(|| subtitles::sniff_language(Path::new(path)).map(str::to_string));
+        let title = Path::new(path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        self.add_subtitle_file(Path::new(path), lang, &title, true)
+    }
+
+    fn add_subtitle_file(&self, path: &Path, lang: Option<String>, title: &str, select: bool) -> Result<(), String> {
         let prepared = subtitles::prepare_for_playback(
-            Path::new(path),
+            path,
             lang.as_deref(),
             &paths::cache_dir("subs"),
             self.settings.bool("subs.persian_fix"),
             self.settings.bool("subs.rtl_ass_auto"),
         );
-        let title = Path::new(path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        self.mpv.command(&["sub-add", &prepared, "select", &title, lang.as_deref().unwrap_or("")])
+        self.mpv.command(&["sub-add", &prepared, if select { "select" } else { "auto" }, title, lang.as_deref().unwrap_or("")])
     }
 
     fn display_title(&self) -> Option<String> {
@@ -608,7 +674,13 @@ fn collect_media(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 /// A short key the interface turns into a sentence in the person's language.
 pub fn humanize_error(code: i32, path: &str) -> &'static str {
     if formats::is_url(path) {
-        return "error.network";
+        return match code {
+            -14 => "error.audio_device",
+            -15 => "error.video_output",
+            // reached, but not a video: a web page, not the file itself
+            -16 | -17 | -18 => "error.link_format",
+            _ => "error.network",
+        };
     }
     if !path.is_empty() && !Path::new(path).exists() {
         return if path.starts_with("\\\\") { "error.share_offline" } else { "error.missing" };

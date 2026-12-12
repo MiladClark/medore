@@ -3,10 +3,10 @@
   // shuffle), drag to reorder, remove, or jump to any entry.
   import Icon from "../components/Icon.svelte";
   import { player, P } from "../lib/player.svelte";
-  import { api, fileName, fileSrc } from "../lib/api";
+  import { api, fileName, fileSrc, isUrl } from "../lib/api";
   import { lib } from "../lib/library.svelte";
   import { t, num } from "../lib/i18n.svelte";
-  import { openMenu } from "../lib/ui.svelte";
+  import { openMenu, copyText } from "../lib/ui.svelte";
   import { duration as fmtDuration } from "../lib/format";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -57,7 +57,9 @@
         { label: t("Play"), icon: "play", onSelect: () => api.set("playlist-pos", i) },
         { label: t("Play next"), icon: "list-start", disabled: i === P.playlistPos || i === P.playlistPos + 1, onSelect: () => api.playlistMove(i, i < P.playlistPos ? P.playlistPos : P.playlistPos + 1) },
         { label: t("Move to the end"), icon: "chevron-down", onSelect: () => api.playlistMove(i, P.playlist.length - 1) },
-        { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(P.playlist[i].filename) },
+        isUrl(P.playlist[i].filename)
+          ? { label: t("Copy link"), icon: "link", onSelect: () => copyText(P.playlist[i].filename, t("Link copied")) }
+          : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(P.playlist[i].filename) },
         { separator: true },
         { label: t("Remove from queue"), icon: "x", danger: true, onSelect: () => api.cmd("playlist-remove", i) },
       ],
