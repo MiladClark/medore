@@ -19,7 +19,7 @@
   import { t, num } from "../lib/i18n.svelte";
   import { clock, episodeTag } from "../lib/format";
   import { openMenu, ui, toast, openLinkDialog, hasLink } from "../lib/ui.svelte";
-  import { moreItems, contextItems, subtitleItems, audioItems, speedItems } from "../lib/menus";
+  import { moreItems, contextItems, subtitleItems, audioItems, speedItems, openPaths } from "../lib/menus";
   import { handlePlayerKey } from "../lib/keys";
   import { lib } from "../lib/library.svelte";
 
@@ -200,6 +200,14 @@
       if (ev.type === "resumed") {
         toast(t("Resumed from {time}", { time: clock(ev.pos) }), { icon: "history", ms: 6000, action: { label: t("Start over"), run: () => act.seekTo(0) } });
       }
+      if (ev.type === "continued") {
+        // a series or folder played before: it went on from the last episode watched
+        toast(t("Continuing where you stopped · {n} of {count}", { n: num(ev.index + 1), count: num(ev.count) }), {
+          icon: "list-video",
+          ms: 9000,
+          action: { label: t("Play from the top"), run: () => api.set("playlist-pos", 0) },
+        });
+      }
       if (ev.type === "resume-available") {
         toast(t("Resume from {time}?", { time: clock(ev.pos) }), { icon: "history", ms: 10000, action: { label: t("Resume"), run: () => act.seekTo(ev.pos) } });
       }
@@ -212,7 +220,7 @@
         for (const p of paths) await api.addSubtitle(p);
         toast(t("Subtitle added"), { icon: "captions" });
       } else {
-        await api.open(paths, { mode: "replace", sort: true });
+        await openPaths(paths, "replace");
       }
     });
     return () => {

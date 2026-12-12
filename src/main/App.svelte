@@ -22,7 +22,7 @@
   import { api, on, isSubtitle } from "../lib/api";
   import { t, num } from "../lib/i18n.svelte";
   import { handlePlayerKey } from "../lib/keys";
-  import { pickMedia } from "../lib/menus";
+  import { pickMedia, pickFolder, openPaths } from "../lib/menus";
   import { toast, ui, openLinkDialog, hasLink } from "../lib/ui.svelte";
   import { emit } from "@tauri-apps/api/event";
 
@@ -69,7 +69,8 @@
     if (ui.link) return; // the dialog has the keyboard
     const ctrl = e.ctrlKey || e.metaKey;
     const typing = (e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA";
-    if (ctrl && (e.key === "o" || e.key === "O")) pickMedia("replace");
+    if (ctrl && e.shiftKey && (e.key === "o" || e.key === "O")) pickFolder("replace");
+    else if (ctrl && (e.key === "o" || e.key === "O")) pickMedia("replace");
     else if (ctrl && (e.key === "u" || e.key === "U" || e.code === "KeyU")) openLinkDialog();
     else if (ctrl && (e.key === "f" || e.key === "F")) searchEl?.focus();
     else if (ctrl && e.key === ",") go("settings");
@@ -111,8 +112,10 @@
         toast(t("Subtitle added"), { icon: "captions" });
         return;
       }
-      await api.open(paths, { mode: "replace", sort: true });
+      await openPaths(paths, "replace");
     });
+    // files dragged in from Explorer (the page itself gets no drag events)
+    on<boolean>("app://drag", (over) => (dragging = over && !player.mode));
     on("update://ready", (u: any) => (update = { version: u.version, ready: true }));
     const enter = () => (dragging = true);
     const leave = (e: DragEvent) => {
@@ -194,8 +197,11 @@
         {#if nav.query}<button class="clear" aria-label={t("Clear")} onclick={() => onSearch("")}><Icon name="x" size={15} /></button>{/if}
       </div>
       <div class="grow"></div>
-      <button class="btn secondary sm" title={t("Open link") + " (Ctrl+U)"} onclick={() => openLinkDialog()}><Icon name="link" size={16} />{t("Open link")}</button>
-      <button class="btn primary sm" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} />{t("Open file")}</button>
+      <div class="opens">
+        <button class="btn secondary sm" title={t("Open link") + " (Ctrl+U)"} onclick={() => openLinkDialog()}><Icon name="link" size={16} /><span class="lbl">{t("Open link")}</span></button>
+        <button class="btn secondary sm" title={t("Play a whole folder, such as a series with all its seasons") + " (Ctrl+Shift+O)"} onclick={() => pickFolder("replace")}><Icon name="folder-open" size={16} /><span class="lbl">{t("Open folder")}</span></button>
+        <button class="btn primary sm" title={t("Pick one file, or several at once with Ctrl or Shift") + " (Ctrl+O)"} onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} /><span class="lbl">{t("Open files")}</span></button>
+      </div>
     </div>
 
     <div class="scroll" bind:this={scrollEl}>
@@ -222,7 +228,7 @@
   <div class="drop" transition:fade={{ duration: 120 }}>
     <div class="dropbox">
       <Icon name="circle-play" size={44} stroke={1.4} />
-      <div>{t("Drop to play")}</div>
+      <div>{t("Drop files or a folder to play")}</div>
       <div class="muted small">{t("Subtitle files are added to what is playing")}</div>
     </div>
   </div>
@@ -370,6 +376,34 @@
     height: 64px;
     padding: 0 24px 0 18px;
     flex: none;
+  }
+  .topbar {
+    container-type: inline-size;
+  }
+  .opens {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  /* a narrow window keeps the icons; the names stay in the tooltips */
+  @container (max-width: 880px) {
+    .opens .secondary .lbl {
+      display: none;
+    }
+    .opens .secondary {
+      width: 34px;
+      padding: 0;
+    }
+  }
+  @container (max-width: 560px) {
+    .opens .lbl {
+      display: none;
+    }
+    .opens .btn {
+      width: 34px;
+      padding: 0;
+    }
   }
   .topbar .icon-btn:disabled {
     opacity: 0.3;

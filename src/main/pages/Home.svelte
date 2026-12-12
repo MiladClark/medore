@@ -53,7 +53,7 @@
     <p class="muted">{t("Add the folders where you keep movies, shows and music. MEDORE finds posters, episodes and subtitles by itself.")}</p>
     <div class="acts">
       <button class="btn primary" onclick={addFolder}><Icon name="folder-plus" size={17} />{t("Add a folder")}</button>
-      <button class="btn secondary" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={17} />{t("Open a file")}</button>
+      <button class="btn secondary" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={17} />{t("Open files")}</button>
       <button class="btn secondary" onclick={() => openLinkDialog()}><Icon name="link" size={17} />{t("Open a link")}</button>
     </div>
   </div>

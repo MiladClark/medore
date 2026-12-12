@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter};
 
 use crate::core::subtitles::{self, Candidate};
-use crate::core::{formats, languages, links as link_names, natsort};
+use crate::core::{formats, languages, links as link_names, naming, natsort};
 use crate::engine;
 use crate::library::Library;
 use crate::links::{self, SubLink};
@@ -401,13 +401,22 @@ impl Player {
     /// `mode`: replace | append | next. `sort`: order the given files naturally
     /// (used for drops and Explorer multi-select, which arrive unsorted).
     pub fn open(&self, inputs: Vec<String>, start: usize, mode: &str, sort: bool) -> Result<usize, String> {
+        self.open_list(inputs, start, mode, sort, false)
+    }
+
+    /// Files, folders and links to play. A folder plays everything in it,
+    /// episodes season by season. `pick_up`: the list is a series or folder
+    /// played before, so begin where the person stopped (folders always are).
+    fn open_list(&self, inputs: Vec<String>, start: usize, mode: &str, sort: bool, pick_up: bool) -> Result<usize, String> {
         let mut list: Vec<String> = Vec::new();
+        let mut from_folder = false;
         for i in inputs {
             let p = PathBuf::from(&i);
             if !formats::is_url(&i) && p.is_dir() {
+                from_folder = true;
                 let mut files = Vec::new();
                 collect_media(&p, 0, &mut files);
-                files.sort_by(|a, b| natsort::compare(&a.to_string_lossy(), &b.to_string_lossy()));
+                naming::play_order(&mut files, |f| f.clone());
                 list.extend(files.into_iter().map(|f| f.to_string_lossy().into_owned()));
             } else {
                 list.push(i);
@@ -419,8 +428,14 @@ impl Player {
         let mut start = start.min(list.len() - 1);
         if sort && list.len() > 1 {
             let chosen = list[start].clone();
-            list.sort_by(|a, b| natsort::compare(file_name(a), file_name(b)));
+            naming::play_order(&mut list, |s| play_path(s));
             start = list.iter().position(|x| *x == chosen).unwrap_or(0);
+        }
+        if (pick_up || from_folder) && mode == "replace" && start == 0 && list.len() > 1 {
+            if let Some(i) = self.pick_up_at(&list) {
+                start = i;
+                self.emit_event(json!({ "type": "continued", "index": i, "count": list.len() }));
+            }
         }
         // Opening one local episode, personal video or song queues the rest of
         // its folder in natural order (not movies: a Movies folder holds
@@ -443,7 +458,7 @@ impl Player {
                         })
                         .unwrap_or_default();
                     if sib.len() > 1 && sib.len() <= 500 {
-                        sib.sort_by(|a, b| natsort::compare(file_name(a), file_name(b)));
+                        naming::play_order(&mut sib, |s| PathBuf::from(s));
                         if let Some(i) = sib.iter().position(|x| Path::new(x) == one) {
                             list = sib;
                             start = i;
@@ -478,6 +493,25 @@ impl Player {
         Ok(list.len())
     }
 
+    /// Where to begin a list played before: the file watched last if it was
+    /// left part way, otherwise the one after it. None: from the top.
+    fn pick_up_at(&self, list: &[String]) -> Option<usize> {
+        if self.settings.str("playback.resume") == "never" {
+            return None;
+        }
+        let mut last: Option<(i64, usize, bool)> = None;
+        for (i, f) in list.iter().enumerate() {
+            if let Some(p) = self.library.progress_of(f) {
+                if p.updated > 0 && last.map_or(true, |l| p.updated > l.0) {
+                    last = Some((p.updated, i, p.finished));
+                }
+            }
+        }
+        let (_, i, finished) = last?;
+        let i = if finished { i + 1 } else { i };
+        (i > 0 && i < list.len()).then_some(i)
+    }
+
     /// Play what `links::plan` found. Subtitle links given alone are added
     /// to what is playing. Returns how many entries were queued.
     pub fn open_links(&self, plan: links::Plan, mode: &str) -> Result<usize, String> {
@@ -498,7 +532,8 @@ impl Player {
             }
             m.extend(plan.subs);
         }
-        self.open(plan.media, 0, mode, false)
+        let pick_up = plan.media.len() > 1;
+        self.open_list(plan.media, 0, mode, false, pick_up)
     }
 
     /// Add a subtitle file, or download a subtitle link (an archive adds the
@@ -653,6 +688,15 @@ impl Player {
 
 fn file_name(p: &str) -> &str {
     p.rsplit(['\\', '/']).next().unwrap_or(p)
+}
+
+/// A path to read a name from: links by the path of their address.
+fn play_path(s: &str) -> PathBuf {
+    if formats::is_url(s) {
+        link_names::pseudo_path(s)
+    } else {
+        PathBuf::from(s)
+    }
 }
 
 fn collect_media(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {

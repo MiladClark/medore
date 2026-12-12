@@ -42,6 +42,22 @@ export async function pickSubtitle() {
   }
 }
 
+/** Play files and folders: a folder plays everything in it, a series
+ *  season by season, from where it was left the last time. */
+export async function openPaths(paths: string[], mode: "replace" | "append" = "replace") {
+  if (!paths.length) return;
+  try {
+    const n = await api.open(paths, { mode, sort: true });
+    if (mode === "append") toast(t("Added to queue"), { icon: "list-plus" });
+    return n;
+  } catch (e) {
+    // the only way a list comes out empty: folders with nothing to play in them
+    const empty = String(e).includes("nothing to play");
+    toast(empty ? t("There are no videos or music in this folder.") : t("This could not be opened."), { icon: "triangle-alert" });
+  }
+}
+
+/** Pick one movie, or several at once (Ctrl+click or Ctrl+A in the dialog). */
 export async function pickMedia(mode: "replace" | "append" = "replace") {
   const f = await openDialog({
     multiple: true,
@@ -52,7 +68,14 @@ export async function pickMedia(mode: "replace" | "append" = "replace") {
     ],
   });
   const files = Array.isArray(f) ? f : typeof f === "string" ? [f] : [];
-  if (files.length) await api.open(files, { mode, sort: true });
+  await openPaths(files, mode);
+}
+
+/** Pick a folder, such as a series with its seasons, and play all of it. */
+export async function pickFolder(mode: "replace" | "append" = "replace") {
+  const f = await openDialog({ multiple: true, directory: true, title: t("Choose a folder to play") });
+  const dirs = Array.isArray(f) ? f : typeof f === "string" ? [f] : [];
+  await openPaths(dirs, mode);
 }
 
 export function subtitleItems(): MenuItem[] {
@@ -193,9 +216,18 @@ export function moreItems(opts: { onInfo: () => void; onQueue: () => void; onSho
   const loop = player.p["loop-file"];
   const ab = player.p["ab-loop-a"] != null && player.p["ab-loop-a"] !== "no";
   return [
-    { label: t("Open file…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    { label: t("Open files…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    { label: t("Open folder…"), icon: "folder-open", hint: "Ctrl+Shift+O", onSelect: () => pickFolder("replace") },
     { label: t("Open link…"), icon: "link", hint: "Ctrl+U", onSelect: () => openLinkDialog() },
-    { label: t("Add to queue…"), icon: "list-plus", onSelect: () => pickMedia("append") },
+    {
+      label: t("Add to queue"),
+      icon: "list-plus",
+      submenu: () => [
+        { label: t("Files…"), icon: "file-plus", onSelect: () => pickMedia("append") },
+        { label: t("Folder…"), icon: "folder-open", onSelect: () => pickFolder("append") },
+        { label: t("Link…"), icon: "link", onSelect: () => openLinkDialog() },
+      ],
+    },
     { label: t("Add subtitle file…"), icon: "captions", onSelect: pickSubtitle },
     { separator: true },
     { label: t("Subtitles"), icon: "subtitles", submenu: subtitleItems },
@@ -234,7 +266,8 @@ export function contextItems(opts: { onInfo: () => void; onQueue: () => void; on
     { separator: true },
     { label: t("Queue"), icon: "list-video", hint: "Q", onSelect: opts.onQueue },
     { label: t("Media info"), icon: "info", hint: "I", onSelect: opts.onInfo },
-    { label: t("Open file…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    { label: t("Open files…"), icon: "file-plus", hint: "Ctrl+O", onSelect: () => pickMedia("replace") },
+    { label: t("Open folder…"), icon: "folder-open", hint: "Ctrl+Shift+O", onSelect: () => pickFolder("replace") },
     { label: t("Open link…"), icon: "link", hint: "Ctrl+U", onSelect: () => openLinkDialog() },
     { label: t("Back to library"), icon: "arrow-left", hint: "Backspace", onSelect: act.back },
     { label: t("Settings"), icon: "settings", onSelect: opts.onSettings },

@@ -243,6 +243,13 @@ pub fn run() {
                     WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                         let _ = h2.emit("app://dropped", paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>());
                     }
+                    // the page gets no drag events of its own for files from Explorer
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Enter { .. }) => {
+                        let _ = h2.emit("app://drag", true);
+                    }
+                    WindowEvent::DragDrop(tauri::DragDropEvent::Leave) => {
+                        let _ = h2.emit("app://drag", false);
+                    }
                     _ => {}
                 }
             });
