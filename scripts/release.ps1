@@ -38,4 +38,5 @@ $latest = [ordered]@{
 # UTF-8 without a byte-order mark, in Windows PowerShell 5 as well
 [IO.File]::WriteAllText((Join-Path $out 'latest.json'), ($latest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
-Get-ChildItem $out -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @($exe, "$exe.sig", 'latest.json') } | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
+Write-Host "Upload these three files to the GitHub release v$version (in $out):"
+Get-ChildItem $out | Where-Object { $_.Name -in @($exe, "$exe.sig", 'latest.json') } | ForEach-Object { Write-Host ('  {0}   {1} MB' -f $_.Name, [math]::Round($_.Length / 1MB, 2)) }
