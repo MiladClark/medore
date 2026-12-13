@@ -39,27 +39,13 @@ export interface Toast {
 export const ui = $state({
   menu: null as MenuRequest | null,
   toasts: [] as Toast[],
-  linkOpen: false,
+  /** The "Open link" dialog, with the text it starts with. */
+  link: null as null | { text: string },
 });
 
 let seq = 1;
 
-export function openLinkPrompt() {
-  ui.menu = null;
-  ui.linkOpen = true;
-}
-
-export function closeLinkPrompt() {
-  ui.linkOpen = false;
-}
-
-export function toggleLinkPrompt() {
-  if (ui.linkOpen) closeLinkPrompt();
-  else openLinkPrompt();
-}
-
 export function openMenu(items: MenuSource, at: { x: number; y: number } | { anchor: DOMRect; align?: "start" | "end" | "center"; above?: boolean }, minWidth?: number) {
-  ui.linkOpen = false;
   if ("anchor" in at) {
     ui.menu = { items, x: 0, y: 0, anchor: at.anchor, align: at.align ?? "start", above: at.above, minWidth, id: seq++ };
   } else {
@@ -79,4 +65,35 @@ export function toast(text: string, opts: { icon?: string; action?: Toast["actio
 
 export function dismissToast(id: number) {
   ui.toasts = ui.toasts.filter((t) => t.id !== id);
+}
+
+// ---- links ------------------------------------------------------------------------
+
+export function openLinkDialog(text = "") {
+  closeMenu();
+  ui.link = { text };
+}
+
+export function closeLinkDialog() {
+  ui.link = null;
+}
+
+/** Whether pasted text holds a link worth opening. */
+export function hasLink(text: string | null | undefined): boolean {
+  return !!text && /(?:^|[^a-z0-9])(?:(?:https?|ftp|rtmps?|rtsps?|rtp|srt|udp|mmsh?):\/\/|www\.)[^\s]/i.test(text);
+}
+
+export async function copyText(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  toast(done, { icon: "check" });
 }

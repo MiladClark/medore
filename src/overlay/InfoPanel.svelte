@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
   import { player, P } from "../lib/player.svelte";
-  import { api, fileName, dirName } from "../lib/api";
+  import { api, fileName, dirName, isUrl, plainUrl } from "../lib/api";
+  import { copyText } from "../lib/ui.svelte";
   import { t, num } from "../lib/i18n.svelte";
   import { bytes, bitrate, resolutionLabel, clock } from "../lib/format";
   import { trackLabel } from "../lib/menus";
@@ -30,7 +31,7 @@
     const out: { title: string; rows: [string, string][] }[] = [];
     const file: [string, string][] = [
       [t("Name"), fileName(P.path)],
-      [t("Folder"), dirName(P.path)],
+      isUrl(P.path) ? [t("Address"), plainUrl(P.path)] : [t("Folder"), dirName(P.path)],
       [t("Size"), bytes(player.p["file-size"])],
       [t("Container"), String(player.p["file-format"] ?? "").toUpperCase()],
       [t("Length"), clock(P.duration)],
@@ -86,7 +87,11 @@
   <header>
     <div class="title">{t("Media info")}</div>
     <div class="tools">
-      <button class="icon-btn" title={t("Show in folder")} onclick={() => api.reveal(P.path)}><Icon name="folder-open" size={18} /></button>
+      {#if isUrl(P.path)}
+        <button class="icon-btn" title={t("Copy link")} onclick={() => copyText(P.path, t("Link copied"))}><Icon name="link" size={18} /></button>
+      {:else}
+        <button class="icon-btn" title={t("Show in folder")} onclick={() => api.reveal(P.path)}><Icon name="folder-open" size={18} /></button>
+      {/if}
       <button class="icon-btn" title={t("Close")} onclick={onclose}><Icon name="x" size={18} /></button>
     </div>
   </header>

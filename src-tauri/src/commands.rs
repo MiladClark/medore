@@ -153,6 +153,25 @@ pub fn player_open(app: AppHandle, st: State<'_, AppState>, paths: Vec<String>, 
     Ok(n)
 }
 
+/// Play links: video files, folder pages of download sites (their videos in
+/// natural order) and subtitle links, from text the person pasted.
+#[tauri::command(async)]
+pub fn player_open_links(app: AppHandle, st: State<'_, AppState>, text: String, mode: Option<String>) -> R<Value> {
+    let p = player(&st)?;
+    let found = crate::core::links::extract(&text);
+    if found.is_empty() {
+        return Err("no-links".into());
+    }
+    let mode = mode.unwrap_or_else(|| "replace".into());
+    let plan = crate::links::plan(found, st.settings.bool("subs.auto_load"));
+    let subs = plan.loose.len();
+    let n = p.open_links(plan, &mode)?;
+    if mode == "replace" && n > 0 {
+        on_main(&app, |st| st.ui.set_player(true));
+    }
+    Ok(json!({ "media": n, "subs": if n == 0 { subs } else { 0 } }))
+}
+
 #[tauri::command(async)]
 pub fn player_command(st: State<'_, AppState>, args: Vec<String>) -> R<()> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();

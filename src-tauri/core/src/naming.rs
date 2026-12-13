@@ -5,7 +5,8 @@
 //!   The Matrix (1999) [2160p HDR].mkv -> movie "The Matrix", 1999
 //!   Show Name/Season 3/07 - Some Title.mkv -> episode, season 3, episode 7
 
-use std::path::{Component, Path};
+use std::cmp::Ordering;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use fancy_regex::Regex;
@@ -266,6 +267,47 @@ pub fn parse(path: &Path) -> ParsedName {
     ParsedName { title, kind, extra, ..Default::default() }
 }
 
+/// Puts files in the order a person watches them. Episodes come first,
+/// by show, season and episode, so seasons never mix whatever their folders
+/// are called and however the files are named. Everything else follows in
+/// natural order of its path ("Part 2" before "Part 10").
+pub fn play_order<T>(items: &mut Vec<T>, path_of: impl Fn(&T) -> PathBuf) {
+    struct Key {
+        episode: bool,
+        show: String,
+        season: i32,
+        ep: i32,
+        ep_end: i32,
+        path: String,
+    }
+    let mut keyed: Vec<(Key, T)> = items
+        .drain(..)
+        .map(|it| {
+            let p = path_of(&it);
+            let n = parse(&p);
+            let episode = n.kind == "episode" && n.episode.is_some();
+            let show = n.show.unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+            let ep = n.episode.unwrap_or(0);
+            let key = Key { episode, show, season: n.season.unwrap_or(1), ep, ep_end: n.episode_end.unwrap_or(ep), path: p.to_string_lossy().into_owned() };
+            (key, it)
+        })
+        .collect();
+    keyed.sort_by(|(a, _), (b, _)| {
+        let by_path = || crate::natsort::compare(&a.path, &b.path);
+        match (a.episode, b.episode) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => by_path(),
+            (true, true) => crate::natsort::compare(&a.show, &b.show)
+                .then(a.season.cmp(&b.season))
+                .then(a.ep.cmp(&b.ep))
+                .then(a.ep_end.cmp(&b.ep_end))
+                .then_with(by_path),
+        }
+    });
+    items.extend(keyed.into_iter().map(|(_, it)| it));
+}
+
 fn season_of_dir_norm(d: &str) -> Option<i32> {
     rx().season_dir.captures(d).ok().flatten().and_then(|c| c.get(1)).and_then(|m| m.as_str().parse().ok())
 }
@@ -354,6 +396,34 @@ mod tests {
         assert!(p(r"D:\Movies\Movie.2020.sample.mkv").extra);
         let n = p(r"C:\Users\x\Videos\birthday party.mp4");
         assert_eq!((n.kind, n.title.as_str()), ("video", "Birthday Party"));
+    }
+
+    fn ordered(list: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = list.iter().map(|s| s.to_string()).collect();
+        play_order(&mut v, |s| PathBuf::from(s));
+        v
+    }
+
+    #[test]
+    fn plays_seasons_in_order() {
+        // numbered files in season folders: never Season 10 before Season 2
+        let v = ordered(&["/tv/Dark/Season 2/01.mkv", "/tv/Dark/Season 10/01.mkv", "/tv/Dark/Season 1/10.mkv", "/tv/Dark/Season 1/02.mkv", "/tv/Dark/Season 1/01.mkv"]);
+        assert_eq!(v, ["/tv/Dark/Season 1/01.mkv", "/tv/Dark/Season 1/02.mkv", "/tv/Dark/Season 1/10.mkv", "/tv/Dark/Season 2/01.mkv", "/tv/Dark/Season 10/01.mkv"]);
+        // names that differ from season to season, folders named in words
+        let v = ordered(&["/d/Dark/فصل دوم/Dark.S02E01.mkv", "/d/Dark/فصل اول/Dark (2017) S01E10.mkv", "/d/Dark/فصل اول/Dark.S01E02.720p.mkv"]);
+        assert_eq!(v, ["/d/Dark/فصل اول/Dark.S01E02.720p.mkv", "/d/Dark/فصل اول/Dark (2017) S01E10.mkv", "/d/Dark/فصل دوم/Dark.S02E01.mkv"]);
+        // two shows in one folder stay apart
+        let v = ordered(&["/d/Lost.S01E02.mkv", "/d/Dark.S01E01.mkv", "/d/Lost.S01E01.mkv"]);
+        assert_eq!(v, ["/d/Dark.S01E01.mkv", "/d/Lost.S01E01.mkv", "/d/Lost.S01E02.mkv"]);
+    }
+
+    #[test]
+    fn plays_other_files_in_natural_order() {
+        let v = ordered(&["/m/Movie Part 10.mkv", "/m/Another Film (2001).mkv", "/m/Movie Part 2.mkv"]);
+        assert_eq!(v, ["/m/Another Film (2001).mkv", "/m/Movie Part 2.mkv", "/m/Movie Part 10.mkv"]);
+        // a show's extra videos come after its episodes
+        let v = ordered(&["/tv/Dark/Behind the scenes.mkv", "/tv/Dark/Dark.S01E02.mkv", "/tv/Dark/Dark.S01E01.mkv"]);
+        assert_eq!(v, ["/tv/Dark/Dark.S01E01.mkv", "/tv/Dark/Dark.S01E02.mkv", "/tv/Dark/Behind the scenes.mkv"]);
     }
 
     #[test]

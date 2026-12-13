@@ -8,7 +8,7 @@
   import { api, fileName, isUrl } from "../../lib/api";
   import { t, num } from "../../lib/i18n.svelte";
   import { duration, episodeTag, clock } from "../../lib/format";
-  import { openMenu, openLinkPrompt, toast } from "../../lib/ui.svelte";
+  import { openMenu, openLinkDialog, copyText, type MenuItem } from "../../lib/ui.svelte";
   import { go } from "../../lib/nav.svelte";
   import { pickMedia } from "../../lib/menus";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -28,16 +28,16 @@
   const hour = new Date().getHours();
   const greeting = $derived(hour < 5 ? t("Good evening") : hour < 12 ? t("Good morning") : hour < 18 ? t("Good afternoon") : t("Good evening"));
 
+  // a file outside the library: show its folder; a link: copy it
+  function whereItem(path: string): MenuItem {
+    return isUrl(path)
+      ? { label: t("Copy link"), icon: "link", onSelect: () => copyText(path, t("Link copied")) }
+      : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(path) };
+  }
+
   async function addFolder() {
     const d = await openDialog({ directory: true, multiple: false });
     if (typeof d === "string") await api.libraryAddFolder(d);
-  }
-
-  async function copyLink(url: string) {
-    try {
-      await navigator.clipboard?.writeText(url);
-      toast(t("Link copied"), { icon: "link" });
-    } catch {}
   }
 </script>
 
@@ -53,8 +53,8 @@
     <p class="muted">{t("Add the folders where you keep movies, shows and music. MEDORE finds posters, episodes and subtitles by itself.")}</p>
     <div class="acts">
       <button class="btn primary" onclick={addFolder}><Icon name="folder-plus" size={17} />{t("Add a folder")}</button>
-      <button class="btn secondary" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={17} />{t("Open a file")}</button>
-      <button class="btn secondary link-trigger" onclick={openLinkPrompt}><Icon name="link" size={17} />{t("Open a link")}</button>
+      <button class="btn secondary" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={17} />{t("Open files")}</button>
+      <button class="btn secondary" onclick={() => openLinkDialog()}><Icon name="link" size={17} />{t("Open a link")}</button>
     </div>
   </div>
 {/if}
@@ -76,9 +76,7 @@
               : [
                   { label: t("Resume"), icon: "play", onSelect: () => api.open([c.path]) },
                   { label: t("Remove from history"), icon: "history", onSelect: () => api.libraryForget([c.id]) },
-                  isUrl(c.path)
-                    ? { label: t("Copy link"), icon: "link", onSelect: () => copyLink(c.path) }
-                    : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(c.path) },
+                  whereItem(c.path),
                 ],
             { x: e.clientX, y: e.clientY },
           )}
@@ -150,9 +148,7 @@
             [
               { label: t("Play"), icon: "play", onSelect: () => api.open([r.path]) },
               { label: t("Remove from history"), icon: "history", onSelect: () => api.libraryForget([r.id]) },
-              isUrl(r.path)
-                ? { label: t("Copy link"), icon: "link", onSelect: () => copyLink(r.path) }
-                : { label: t("Show in folder"), icon: "folder-open", onSelect: () => api.reveal(r.path) },
+              whereItem(r.path),
             ],
             { x: e.clientX, y: e.clientY },
           )}
@@ -200,8 +196,6 @@
   }
   .acts {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
     gap: 10px;
   }
 </style>

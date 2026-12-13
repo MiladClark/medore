@@ -3,6 +3,7 @@
 
 pub mod formats;
 pub mod languages;
+pub mod links;
 pub mod naming;
 pub mod natsort;
 pub mod posters_match;

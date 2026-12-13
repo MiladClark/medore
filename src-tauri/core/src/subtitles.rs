@@ -16,7 +16,7 @@ use super::formats::{is_subtitle, is_video, SUBTITLE_EXTS};
 use super::languages;
 use super::naming;
 
-const SUB_DIR_NAMES: &[&str] = &["subs", "sub", "subtitles", "subtitle", "srt", "زیرنویس", "zirnevis"];
+pub const SUB_DIR_NAMES: &[&str] = &["subs", "sub", "subtitles", "subtitle", "srt", "زیرنویس", "zirnevis"];
 const FLAG_FORCED: &[&str] = &["forced", "force", "foreign"];
 const FLAG_SDH: &[&str] = &["sdh", "hi", "cc", "hoh", "deaf"];
 const AMBIGUOUS: &[&str] = &["may", "dan", "per", "ind", "fin", "nor", "tam", "ben", "pol", "geo", "arm", "hun", "slo", "dut"];
@@ -483,6 +483,55 @@ fn is_sample_or_extra(p: &Path) -> bool {
     naming::parse(p).extra
 }
 
+/// A video's name, ready to compare subtitle names with.
+pub struct VideoName {
+    stem: String,
+    norm: String,
+    tag: Option<String>,
+    title: String,
+    year: Option<i32>,
+}
+
+impl VideoName {
+    pub fn new(video: &Path) -> VideoName {
+        let stem = stem(video);
+        let parsed = naming::parse(video);
+        VideoName {
+            norm: naming::normalize(&stem).to_lowercase(),
+            tag: parsed.episode_tag(),
+            title: parsed.title.to_lowercase(),
+            year: parsed.year,
+            stem,
+        }
+    }
+
+    pub fn stem(&self) -> &str {
+        &self.stem
+    }
+
+    /// How surely a subtitle belongs to this video by its name: same file
+    /// name start (100), same name after normalising separators (90), same
+    /// parsed title + year (80), same episode (70), or 0.
+    pub fn score(&self, sub: &Path) -> i32 {
+        let sstem = stem(sub);
+        if sstem.to_lowercase().starts_with(&self.stem.to_lowercase()) {
+            return 100;
+        }
+        if naming::normalize(&sstem).to_lowercase().starts_with(&self.norm) {
+            return 90;
+        }
+        let sp = naming::parse(sub);
+        if let Some(vt) = &self.tag {
+            if sp.episode_tag().as_ref() == Some(vt) {
+                return 70;
+            }
+        } else if !self.title.is_empty() && sp.title.to_lowercase() == self.title && (self.year.is_none() || sp.year.is_none() || sp.year == self.year) {
+            return 80;
+        }
+        0
+    }
+}
+
 /// Find subtitle files that belong to `video`, best first.
 ///
 /// Matching, strongest first: same file name start (100), same name after
@@ -493,11 +542,9 @@ pub fn find_external(video: &Path, cache: &Path, sniff: bool) -> Vec<Candidate> 
     let Some(dir) = video.parent() else { return vec![] };
     let Ok(rd) = fs::read_dir(dir) else { return vec![] };
     let entries: Vec<fs::DirEntry> = rd.flatten().collect();
-    let vstem = stem(video);
-    let vparsed = naming::parse(video);
-    let vtag = vparsed.episode_tag();
-    let vnorm = naming::normalize(&vstem).to_lowercase();
-    let vtitle = vparsed.title.to_lowercase();
+    let vname = VideoName::new(video);
+    let vstem = vname.stem.clone();
+    let vnorm = vname.norm.clone();
 
     let main_videos = entries
         .iter()
@@ -518,24 +565,7 @@ pub fn find_external(video: &Path, cache: &Path, sniff: bool) -> Vec<Candidate> 
         }
         let sstem = stem(path);
         let low = sstem.to_lowercase();
-        let mut score = 0;
-        if low.starts_with(&vstem.to_lowercase()) {
-            score = 100;
-        } else if naming::normalize(&sstem).to_lowercase().starts_with(&vnorm) {
-            score = 90;
-        } else {
-            let sp = naming::parse(path);
-            if let Some(vt) = &vtag {
-                if sp.episode_tag().as_ref() == Some(vt) {
-                    score = 70;
-                }
-            } else if !vtitle.is_empty()
-                && sp.title.to_lowercase() == vtitle
-                && (vparsed.year.is_none() || sp.year.is_none() || sp.year == vparsed.year)
-            {
-                score = 80;
-            }
-        }
+        let mut score = vname.score(path);
         if score == 0 && base >= 60 {
             score = base;
         }
@@ -738,6 +768,20 @@ mod tests {
         assert_eq!(detect_encoding(&b, None), "windows-1252");
         assert_eq!(detect_encoding("plain ascii".as_bytes(), None), "utf-8");
         assert_eq!(detect_encoding("زیرنویس".as_bytes(), None), "utf-8");
+    }
+
+    #[test]
+    fn subtitle_names_against_a_video() {
+        // relative paths, as links give them (folders on the server)
+        let v = VideoName::new(Path::new("Series/Dark/S01/Dark.S01E02.720p.mkv"));
+        assert_eq!(v.stem(), "Dark.S01E02.720p");
+        assert_eq!(v.score(Path::new("Series/Dark/S01/Dark.S01E02.720p.fa.srt")), 100);
+        assert_eq!(v.score(Path::new("Dark S01E02 720p.srt")), 90);
+        assert_eq!(v.score(Path::new("Subs/Dark.S01E02.Persian.srt")), 70);
+        assert_eq!(v.score(Path::new("Dark.S01E03.srt")), 0);
+        let m = VideoName::new(Path::new("Movies/The.Matrix.1999.1080p.BluRay.mkv"));
+        assert_eq!(m.score(Path::new("The Matrix (1999).srt")), 80);
+        assert_eq!(m.score(Path::new("The Matrix Reloaded 2003.srt")), 0);
     }
 
     #[test]

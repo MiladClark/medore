@@ -5,7 +5,7 @@
   import MenuHost from "../components/MenuHost.svelte";
   import Toasts from "../components/Toasts.svelte";
   import ShortcutsHelp from "../components/ShortcutsHelp.svelte";
-  import LinkPopover from "../components/LinkPopover.svelte";
+  import OpenLink from "../components/OpenLink.svelte";
   import NowPlaying from "./NowPlaying.svelte";
   import Home from "./pages/Home.svelte";
   import Movies from "./pages/Movies.svelte";
@@ -22,8 +22,9 @@
   import { api, on, isSubtitle } from "../lib/api";
   import { t, num } from "../lib/i18n.svelte";
   import { handlePlayerKey } from "../lib/keys";
-  import { pickMedia } from "../lib/menus";
-  import { toast, ui, openLinkPrompt, closeLinkPrompt, toggleLinkPrompt } from "../lib/ui.svelte";
+  import { pickMedia, pickFolder, openPaths } from "../lib/menus";
+  import { toast, ui, openLinkDialog, hasLink } from "../lib/ui.svelte";
+  import { emit } from "@tauri-apps/api/event";
 
   let scrollEl: HTMLElement;
   let searchEl: HTMLInputElement;
@@ -60,23 +61,21 @@
         toggleInfo() {},
         toggleShortcuts: () => (help = !help),
         openSettings: () => api.uiPlayer(false),
-        openLink: () => {
-          api.uiPlayer(false);
-          openLinkPrompt();
-        },
+        openLink: () => emit("app://open-link"), // shown by the player controls
         osd() {},
       });
       return;
     }
+    if (ui.link) return; // the dialog has the keyboard
     const ctrl = e.ctrlKey || e.metaKey;
     const typing = (e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA";
-    if (ctrl && (e.key === "o" || e.key === "O")) pickMedia("replace");
-    else if (ctrl && (e.key === "u" || e.key === "U")) openLinkPrompt();
+    if (ctrl && e.shiftKey && (e.key === "o" || e.key === "O")) pickFolder("replace");
+    else if (ctrl && (e.key === "o" || e.key === "O")) pickMedia("replace");
+    else if (ctrl && (e.key === "u" || e.key === "U" || e.code === "KeyU")) openLinkDialog();
     else if (ctrl && (e.key === "f" || e.key === "F")) searchEl?.focus();
     else if (ctrl && e.key === ",") go("settings");
     else if ((e.altKey && e.key === "ArrowLeft") || (e.key === "Backspace" && !typing)) back();
     else if (e.key === "F1") help = !help;
-    else if (e.key === "Escape" && ui.linkOpen) closeLinkPrompt();
     else if (e.key === "Escape" && typing) {
       (e.target as HTMLInputElement).blur();
       if (nav.page === "search") onSearch("");
@@ -87,14 +86,24 @@
   }
 
   function mouse(e: MouseEvent) {
-    if (e.button === 3) back();
+    if (e.button === 3 && !ui.link) back();
+  }
+
+  // Ctrl+V with a link anywhere outside a text box opens it
+  function paste(e: ClipboardEvent) {
+    if (player.mode || ui.link) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (!hasLink(text)) return;
+    e.preventDefault();
+    openLinkDialog(text.trim());
   }
 
   onMount(() => {
     const start = (settings.v["general.start_page"] as Page) || "home";
     if (start !== "home") root(start);
     on<{ page: Page }>("app://navigate", ({ page }) => go(page));
-    on("app://open-link", () => openLinkPrompt());
     on<string[]>("app://dropped", async (paths) => {
       dragging = false;
       if (!paths.length) return;
@@ -103,8 +112,10 @@
         toast(t("Subtitle added"), { icon: "captions" });
         return;
       }
-      await api.open(paths, { mode: "replace", sort: true });
+      await openPaths(paths, "replace");
     });
+    // files dragged in from Explorer (the page itself gets no drag events)
+    on<boolean>("app://drag", (over) => (dragging = over && !player.mode));
     on("update://ready", (u: any) => (update = { version: u.version, ready: true }));
     const enter = () => (dragging = true);
     const leave = (e: DragEvent) => {
@@ -120,7 +131,7 @@
   });
 </script>
 
-<svelte:window onkeydown={key} onmouseup={mouse} />
+<svelte:window onkeydown={key} onmouseup={mouse} onpaste={paste} />
 
 <div class="shell" class:collapsed>
   <aside class="side">
@@ -186,12 +197,10 @@
         {#if nav.query}<button class="clear" aria-label={t("Clear")} onclick={() => onSearch("")}><Icon name="x" size={15} /></button>{/if}
       </div>
       <div class="grow"></div>
-      <div class="topbar-actions">
-        <button class="btn secondary sm link-trigger" class:active={ui.linkOpen} title={t("Open link") + " (Ctrl+U)"} onclick={toggleLinkPrompt}>
-          <Icon name="link" size={15} />{t("Open link")}
-        </button>
-        <button class="btn primary sm" onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} />{t("Open file")}</button>
-        {#if ui.linkOpen}<LinkPopover onclose={closeLinkPrompt} />{/if}
+      <div class="opens">
+        <button class="btn secondary sm" title={t("Open link") + " (Ctrl+U)"} onclick={() => openLinkDialog()}><Icon name="link" size={16} /><span class="lbl">{t("Open link")}</span></button>
+        <button class="btn secondary sm" title={t("Play a whole folder, such as a series with all its seasons") + " (Ctrl+Shift+O)"} onclick={() => pickFolder("replace")}><Icon name="folder-open" size={16} /><span class="lbl">{t("Open folder")}</span></button>
+        <button class="btn primary sm" title={t("Pick one file, or several at once with Ctrl or Shift") + " (Ctrl+O)"} onclick={() => pickMedia("replace")}><Icon name="file-plus" size={16} /><span class="lbl">{t("Open files")}</span></button>
       </div>
     </div>
 
@@ -219,13 +228,14 @@
   <div class="drop" transition:fade={{ duration: 120 }}>
     <div class="dropbox">
       <Icon name="circle-play" size={44} stroke={1.4} />
-      <div>{t("Drop to play")}</div>
+      <div>{t("Drop files or a folder to play")}</div>
       <div class="muted small">{t("Subtitle files are added to what is playing")}</div>
     </div>
   </div>
 {/if}
 
 {#if help}<ShortcutsHelp onclose={() => (help = false)} />{/if}
+{#if ui.link}<OpenLink />{/if}
 <Toasts bottom={showBar ? 92 : 24} />
 <MenuHost />
 
@@ -367,20 +377,37 @@
     padding: 0 24px 0 18px;
     flex: none;
   }
-  .topbar .icon-btn:disabled {
-    opacity: 0.3;
-    pointer-events: none;
+  .topbar {
+    container-type: inline-size;
   }
-  .topbar-actions {
-    position: relative;
+  .opens {
     display: flex;
     align-items: center;
     gap: 8px;
     flex: none;
   }
-  .link-trigger.active {
-    background: var(--bg-hover);
-    box-shadow: inset 0 0 0 1px var(--border-subtle);
+  /* a narrow window keeps the icons; the names stay in the tooltips */
+  @container (max-width: 880px) {
+    .opens .secondary .lbl {
+      display: none;
+    }
+    .opens .secondary {
+      width: 34px;
+      padding: 0;
+    }
+  }
+  @container (max-width: 560px) {
+    .opens .lbl {
+      display: none;
+    }
+    .opens .btn {
+      width: 34px;
+      padding: 0;
+    }
+  }
+  .topbar .icon-btn:disabled {
+    opacity: 0.3;
+    pointer-events: none;
   }
   .search {
     position: relative;

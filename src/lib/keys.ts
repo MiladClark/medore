@@ -2,7 +2,7 @@
 // keyboard focus (the controls window, or the main window behind it).
 import { act, player, P } from "./player.svelte";
 import { settings } from "./settings.svelte";
-import { pickMedia, screenshot } from "./menus";
+import { pickMedia, pickFolder, screenshot } from "./menus";
 import { closeMenu, ui } from "./ui.svelte";
 import { api } from "./api";
 
@@ -11,7 +11,7 @@ export interface KeyHost {
   toggleInfo: () => void;
   toggleShortcuts: () => void;
   openSettings: () => void;
-  openLink?: () => void;
+  openLink: () => void;
   osd: (text: string) => void;
 }
 
@@ -39,8 +39,10 @@ export const SHORTCUTS: [string, string][] = [
   ["T", "Always on top"],
   ["Q", "Queue"],
   ["I", "Media info"],
-  ["Ctrl + O", "Open file"],
+  ["Ctrl + O", "Open files"],
+  ["Ctrl + Shift + O", "Open folder"],
   ["Ctrl + U", "Open link"],
+  ["Ctrl + V", "Play a copied link"],
   ["F1 or ?", "Keyboard shortcuts"],
 ];
 
@@ -53,8 +55,9 @@ export function handlePlayerKey(e: KeyboardEvent, host: KeyHost): boolean {
   const ctrl = e.ctrlKey || e.metaKey;
   let handled = true;
   if (ctrl) {
-    if (k === "o" || k === "O") pickMedia("replace");
-    else if ((k === "u" || k === "U") && host.openLink) host.openLink();
+    if ((k === "o" || k === "O") && e.shiftKey) pickFolder("replace");
+    else if (k === "o" || k === "O") pickMedia("replace");
+    else if (k === "u" || k === "U" || e.code === "KeyU") host.openLink();
     else if (k === ",") host.openSettings();
     else handled = false;
   } else if (e.altKey) {
