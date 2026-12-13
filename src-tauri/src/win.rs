@@ -8,13 +8,16 @@ use std::sync::{Arc, Once};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, RedrawWindow, BLACK_BRUSH, HBRUSH, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, GetStockObject, MonitorFromPoint, RedrawWindow, SetWindowRgn,
+    BLACK_BRUSH, HBRUSH, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, EnumChildWindows, GetClientRect, GetParent, GetWindowLongPtrW, GetWindowRect, IsIconic,
-    IsWindowVisible, RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, HWND_BOTTOM, HWND_TOP,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOWPOS, WINDOW_EX_STYLE, WM_NCDESTROY,
+    CreateWindowExW, DefWindowProcW, EnumChildWindows, GetClientRect, GetCursorPos, GetParent, GetWindowLongPtrW, GetWindowRect,
+    IsIconic, IsWindowVisible, RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, HWND_BOTTOM, HWND_TOP,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOWPOS, WINDOW_EX_STYLE, WM_NCDESTROY,
     WM_WINDOWPOSCHANGED, WNDCLASSW, WNDCLASS_STYLES, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 
@@ -243,5 +246,116 @@ pub fn set_caption_colors(hwnd: isize, caption: u32, text: u32) {
         let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(35), &c as *const _ as _, 4); // caption colour
         let t = COLORREF(text);
         let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(36), &t as *const _ as _, 4); // caption text colour
+    }
+}
+
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt).ok()? };
+    Some((pt.x, pt.y))
+}
+
+pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    if hwnd == 0 {
+        return None;
+    }
+    let mut rc = RECT::default();
+    unsafe { GetWindowRect(hwnd_from(hwnd), &mut rc).ok()? };
+    Some((rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top))
+}
+
+/// Keep both `main` and `overlay` at the top of the z-order band without stealing focus.
+pub fn ensure_topmost(main: isize, overlay: isize) {
+    if main == 0 {
+        return;
+    }
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe {
+        let _ = SetWindowPos(hwnd_from(main), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        if overlay != 0 && IsWindowVisible(hwnd_from(overlay)).as_bool() {
+            let _ = SetWindowPos(hwnd_from(overlay), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        }
+    }
+}
+
+/// Move the PiP window while keeping it clamped to desktop work areas on
+/// outer edges and pinned `HWND_TOPMOST` above all other windows.
+pub fn move_pip_topmost(main: isize, overlay: isize, mut x: i32, mut y: i32, w: i32, h: i32, cx: i32, cy: i32) {
+    if main == 0 {
+        return;
+    }
+    unsafe {
+        let cur = POINT { x: cx, y: cy };
+        let mon = MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let m = mi.rcMonitor;
+            let wa = mi.rcWork;
+            let no_left = {
+                let adj = MonitorFromPoint(POINT { x: m.left - 1, y: cy }, MONITOR_DEFAULTTONULL);
+                adj.is_invalid() || adj == mon
+            };
+            let no_right = {
+                let adj = MonitorFromPoint(POINT { x: m.right + 1, y: cy }, MONITOR_DEFAULTTONULL);
+                adj.is_invalid() || adj == mon
+            };
+            let no_top = {
+                let adj = MonitorFromPoint(POINT { x: cx, y: m.top - 1 }, MONITOR_DEFAULTTONULL);
+                adj.is_invalid() || adj == mon
+            };
+            let no_bottom = {
+                let adj = MonitorFromPoint(POINT { x: cx, y: m.bottom + 1 }, MONITOR_DEFAULTTONULL);
+                adj.is_invalid() || adj == mon
+            };
+            if no_left {
+                x = x.max(wa.left);
+            }
+            if no_right {
+                x = x.min((wa.right - w).max(wa.left));
+            }
+            if no_top {
+                y = y.max(wa.top);
+            }
+            if no_bottom {
+                y = y.min((wa.bottom - h).max(wa.top));
+            }
+        }
+        let _ = SetWindowPos(hwnd_from(main), Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        if overlay != 0 && IsWindowVisible(hwnd_from(overlay)).as_bool() {
+            let _ = SetWindowPos(hwnd_from(overlay), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Apply subtle rounded corners in PiP mode (Win11 small corner preference,
+/// with a small `SetWindowRgn` fallback on Win10).
+pub fn set_pip_corners(hwnd: isize, on: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DEFAULT: i32 = 0;
+    const DWMWCP_ROUNDSMALL: i32 = 3;
+    unsafe {
+        let h = hwnd_from(hwnd);
+        let pref = if on { DWMWCP_ROUNDSMALL } else { DWMWCP_DEFAULT };
+        if DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE as i32), &pref as *const _ as _, 4).is_ok() {
+            return;
+        }
+        if on {
+            let mut rc = RECT::default();
+            if GetWindowRect(h, &mut rc).is_ok() {
+                let w = rc.right - rc.left;
+                let h_px = rc.bottom - rc.top;
+                if w > 0 && h_px > 0 {
+                    let rgn = CreateRoundRectRgn(0, 0, w + 1, h_px + 1, 8, 8);
+                    if !rgn.is_invalid() && SetWindowRgn(h, Some(rgn), true) == 0 {
+                        let _ = DeleteObject(rgn.into());
+                    }
+                }
+            }
+        } else {
+            let _ = SetWindowRgn(h, None, true);
+        }
     }
 }

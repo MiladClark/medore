@@ -195,6 +195,7 @@ pub fn run() {
             commands::ui_player,
             commands::ui_fullscreen,
             commands::ui_pip,
+            commands::ui_pip_drag,
             commands::ui_on_top,
             commands::ui_window,
             commands::reveal,

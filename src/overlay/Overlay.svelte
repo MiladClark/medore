@@ -26,6 +26,9 @@
   let visible = $state(true);
   let overControls = $state(false);
   let scrubbing = $state(false);
+  let draggingPip = $state(false);
+  let pipDragInFlight = false;
+  let pipDragQueued = false;
   let panel = $state<null | "queue" | "info">(null);
   let help = $state(false);
   let osdText = $state("");
@@ -74,11 +77,58 @@
     hideTimer = setTimeout(maybeHide, timeout);
   }
   function maybeHide() {
-    if (P.paused || overControls || scrubbing || ui.menu || panel || help || ui.link) {
+    if (P.paused || overControls || scrubbing || draggingPip || ui.menu || panel || help || ui.link) {
       hideTimer = setTimeout(maybeHide, timeout);
       return;
     }
     visible = false;
+  }
+
+  function flushPipMove() {
+    if (!draggingPip || pipDragInFlight) return;
+    pipDragInFlight = true;
+    pipDragQueued = false;
+    api.uiPipDrag("move").catch(() => {}).finally(() => {
+      pipDragInFlight = false;
+      if (pipDragQueued && draggingPip) flushPipMove();
+    });
+  }
+
+  function startPipDrag(e: PointerEvent) {
+    if (!player.pip || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch {}
+    draggingPip = true;
+    pipDragInFlight = true;
+    pipDragQueued = false;
+    poke();
+    api.uiPipDrag("start").catch(() => {}).finally(() => {
+      pipDragInFlight = false;
+      if (pipDragQueued && draggingPip) flushPipMove();
+    });
+  }
+
+  function movePipDrag(e: PointerEvent) {
+    if (!draggingPip) return;
+    e.stopPropagation();
+    if (pipDragInFlight) {
+      pipDragQueued = true;
+      return;
+    }
+    flushPipMove();
+  }
+
+  function endPipDrag(e: PointerEvent) {
+    if (!draggingPip) return;
+    e.stopPropagation();
+    try {
+      const el = e.currentTarget as HTMLElement;
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    } catch {}
+    draggingPip = false;
+    pipDragQueued = false;
+    api.uiPipDrag("end").catch(() => {});
   }
 
   function osd(text: string) {
@@ -248,6 +298,13 @@
     if (P.paused) poke();
   });
 
+  $effect(() => {
+    if (!player.pip) {
+      draggingPip = false;
+      pipDragQueued = false;
+    }
+  });
+
   onMount(() => {
     poke();
     // Ctrl+U pressed while the library window had the keyboard
@@ -390,6 +447,20 @@
     <div class="spacer"></div>
     {#if !player.pip}
       <button class="icon-btn big" title={t("Picture in picture") + " (P)"} onclick={() => act.pip()}><Icon name="picture-in-picture-2" size={20} /></button>
+    {:else}
+      <button
+        class="icon-btn big pip-drag"
+        class:dragging={draggingPip}
+        title={t("Drag to move")}
+        aria-label={t("Drag to move")}
+        onpointerdown={startPipDrag}
+        onpointermove={movePipDrag}
+        onpointerup={endPipDrag}
+        onpointercancel={endPipDrag}
+        onlostpointercapture={endPipDrag}
+      >
+        <Icon name="grip-vertical" size={18} />
+      </button>
     {/if}
     <button class="icon-btn big" title={t("More")} aria-haspopup="menu" onclick={more}><Icon name="ellipsis" size={22} /></button>
   </div>
@@ -822,8 +893,26 @@
     touch-action: pan-y;
   }
   /* picture in picture: just the essentials */
+  .stage.pip {
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
   .pip .top {
+    gap: 2px;
     padding: 8px 8px 24px;
+  }
+  .pip .top .icon-btn.big {
+    width: 34px;
+    height: 34px;
+  }
+  .pip-drag {
+    cursor: grab;
+    touch-action: none;
+  }
+  .pip-drag.dragging {
+    cursor: grabbing;
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
   }
   .pip .title {
     font-size: 13px;

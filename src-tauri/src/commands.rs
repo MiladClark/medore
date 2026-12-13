@@ -281,6 +281,11 @@ pub fn ui_pip(st: State<AppState>, on: Option<bool>) -> bool {
 }
 
 #[tauri::command]
+pub fn ui_pip_drag(st: State<AppState>, action: String) {
+    st.ui.pip_drag(&action);
+}
+
+#[tauri::command]
 pub fn ui_on_top(st: State<AppState>, on: bool) {
     st.ui.set_on_top(on);
 }

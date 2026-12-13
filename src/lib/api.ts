@@ -91,6 +91,7 @@ export const api = {
   uiPlayer: (on: boolean) => invoke<void>("ui_player", { on }),
   uiFullscreen: (on?: boolean) => invoke<boolean>("ui_fullscreen", { on }),
   uiPip: (on?: boolean) => invoke<boolean>("ui_pip", { on }),
+  uiPipDrag: (action: "start" | "move" | "end") => invoke<void>("ui_pip_drag", { action }),
   uiOnTop: (on: boolean) => invoke<void>("ui_on_top", { on }),
   uiWindow: (action: "minimize" | "toggle-maximize" | "close" | "focus") => invoke<void>("ui_window", { action }),
 

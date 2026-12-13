@@ -19,6 +19,12 @@ struct Saved {
     maximized: bool,
 }
 
+#[derive(Clone, Copy)]
+struct PipDrag {
+    start_cursor: (i32, i32),
+    start_win: (i32, i32, i32, i32),
+}
+
 pub struct Ui {
     app: AppHandle,
     pub main_hwnd: isize,
@@ -26,6 +32,7 @@ pub struct Ui {
     overlay_hwnd: isize,
     player: Arc<AtomicBool>,
     pip: Mutex<Option<Saved>>,
+    pip_drag: Mutex<Option<PipDrag>>,
     on_top: AtomicBool,
 }
 
@@ -53,7 +60,16 @@ impl Ui {
         let overlay_hwnd = overlay.hwnd().map_err(|e| e.to_string())?.0 as isize;
         let player = Arc::new(AtomicBool::new(false));
         win::install_main_subclass(main_hwnd, host, overlay_hwnd, player.clone());
-        Ok(Ui { app: app.clone(), main_hwnd, host, overlay_hwnd, player, pip: Mutex::new(None), on_top: AtomicBool::new(false) })
+        Ok(Ui {
+            app: app.clone(),
+            main_hwnd,
+            host,
+            overlay_hwnd,
+            player,
+            pip: Mutex::new(None),
+            pip_drag: Mutex::new(None),
+            on_top: AtomicBool::new(false),
+        })
     }
 
     fn main(&self) -> Option<WebviewWindow> {
@@ -105,6 +121,9 @@ impl Ui {
         if was == on {
             if on {
                 self.sync();
+                if self.on_top.load(Ordering::Acquire) || self.pip() {
+                    win::ensure_topmost(self.main_hwnd, self.overlay_hwnd);
+                }
                 if let Some(o) = self.overlay() {
                     let _ = o.set_focus();
                 }
@@ -120,8 +139,10 @@ impl Ui {
             win::sync_overlay(self.main_hwnd, self.overlay_hwnd);
             if let Some(o) = self.overlay() {
                 let _ = o.show();
-                if self.on_top.load(Ordering::Acquire) {
+                let top = self.on_top.load(Ordering::Acquire) || self.pip();
+                if top {
                     let _ = o.set_always_on_top(true);
+                    win::ensure_topmost(self.main_hwnd, self.overlay_hwnd);
                 }
                 let _ = o.set_focus();
             }
@@ -163,17 +184,46 @@ impl Ui {
 
     pub fn set_on_top(&self, on: bool) {
         self.on_top.store(on, Ordering::Release);
+        let effective = on || self.pip();
         if let Some(m) = self.main() {
-            let _ = m.set_always_on_top(on);
+            let _ = m.set_always_on_top(effective);
         }
         if let Some(o) = self.overlay() {
-            let _ = o.set_always_on_top(on);
+            let _ = o.set_always_on_top(effective);
+        }
+        if effective {
+            win::ensure_topmost(self.main_hwnd, self.overlay_hwnd);
         }
         let _ = self.app.emit("ui://ontop", on);
     }
 
     pub fn pip(&self) -> bool {
         self.pip.lock().is_some()
+    }
+
+    pub fn pip_drag(&self, action: &str) {
+        if !self.pip() {
+            self.pip_drag.lock().take();
+            return;
+        }
+        match action {
+            "start" => {
+                if let (Some(cur), Some(win_rc)) = (win::cursor_pos(), win::window_rect(self.main_hwnd)) {
+                    *self.pip_drag.lock() = Some(PipDrag { start_cursor: cur, start_win: win_rc });
+                }
+            }
+            "move" => {
+                let drag = *self.pip_drag.lock();
+                if let (Some(d), Some((cx, cy))) = (drag, win::cursor_pos()) {
+                    let nx = d.start_win.0 + (cx - d.start_cursor.0);
+                    let ny = d.start_win.1 + (cy - d.start_cursor.1);
+                    win::move_pip_topmost(self.main_hwnd, self.overlay_hwnd, nx, ny, d.start_win.2, d.start_win.3, cx, cy);
+                }
+            }
+            _ => {
+                self.pip_drag.lock().take();
+            }
+        }
     }
 
     /// Picture in picture: a small borderless window, always on top, in the
@@ -214,7 +264,11 @@ impl Ui {
             if let Some(o) = self.overlay() {
                 let _ = o.set_always_on_top(true);
             }
+            win::set_pip_corners(self.main_hwnd, true);
+            win::ensure_topmost(self.main_hwnd, self.overlay_hwnd);
         } else {
+            self.pip_drag.lock().take();
+            win::set_pip_corners(self.main_hwnd, false);
             let saved = g.take();
             drop(g);
             let _ = m.set_decorations(true);
