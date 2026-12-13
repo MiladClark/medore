@@ -23,6 +23,7 @@ export const SHORTCUTS: [string, string][] = [
   ["↑ / ↓", "Volume up / down"],
   ["M", "Mute"],
   ["F or double-click", "Full screen"],
+  ["Double-click left / right", "Back / forward 10 seconds"],
   ["Esc", "Leave full screen or picture in picture"],
   ["Backspace", "Back to the library"],
   ["Shift + N / Shift + B", "Next / previous in the queue"],

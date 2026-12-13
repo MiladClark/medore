@@ -89,13 +89,23 @@ jobs:
           }
           Get-ChildItem src-tauri/target/release/bundle/nsis
 
+      - name: Package installer zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File | Select-Object -First 1
+          if (-not $exe) { throw "No installer .exe found" }
+          $zip = Join-Path $exe.DirectoryName ($exe.BaseName + '.zip')
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path $exe.FullName -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: medore-windows-nsis
           path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/nsis/*.sig
+            src-tauri/target/release/bundle/nsis/*-setup.zip
 
       - name: Attach installer to GitHub Release
         shell: pwsh
@@ -113,8 +123,8 @@ jobs:
             "v$v"
           }
           Write-Host "Target release tag: $tag"
-          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis -File | Where-Object { $_.Extension -in '.exe', '.sig' } | ForEach-Object { $_.FullName })
-          if (-not $files.Count) { throw "No installer files found to upload" }
+          $zip = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.zip' -File | Select-Object -First 1
+          if (-not $zip) { throw "No installer zip found to upload" }
 
           $ErrorActionPreference = 'Continue'
           gh release view $tag | Out-Null
@@ -124,4 +134,4 @@ jobs:
           if (-not $exists) {
             gh release create $tag --title "MEDORE $($tag.TrimStart('v'))" --generate-notes
           }
-          gh release upload $tag @files --clobber
+          gh release upload $tag $zip.FullName --clobber

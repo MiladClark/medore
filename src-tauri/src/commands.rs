@@ -16,6 +16,20 @@ fn on_main(app: &AppHandle, f: impl FnOnce(&AppState) + Send + 'static) {
     let _ = app.run_on_main_thread(move || f(&h.state::<AppState>()));
 }
 
+fn on_main_sync(app: &AppHandle, f: impl FnOnce(&AppState) + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let h = app.clone();
+    if app
+        .run_on_main_thread(move || {
+            f(&h.state::<AppState>());
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(1500));
+    }
+}
+
 fn player(st: &AppState) -> R<&std::sync::Arc<Player>> {
     st.player.as_ref().ok_or_else(|| st.player_error.clone().unwrap_or_else(|| "player unavailable".into()))
 }
@@ -148,7 +162,7 @@ pub fn player_open(app: AppHandle, st: State<'_, AppState>, paths: Vec<String>, 
     let mode = mode.unwrap_or_else(|| "replace".into());
     let n = player(&st)?.open(paths, start.unwrap_or(0), &mode, sort.unwrap_or(false))?;
     if mode == "replace" {
-        on_main(&app, |st| st.ui.set_player(true));
+        on_main_sync(&app, |st| st.ui.set_player(true));
     }
     Ok(n)
 }
@@ -167,7 +181,7 @@ pub fn player_open_links(app: AppHandle, st: State<'_, AppState>, text: String, 
     let subs = plan.loose.len();
     let n = p.open_links(plan, &mode)?;
     if mode == "replace" && n > 0 {
-        on_main(&app, |st| st.ui.set_player(true));
+        on_main_sync(&app, |st| st.ui.set_player(true));
     }
     Ok(json!({ "media": n, "subs": if n == 0 { subs } else { 0 } }))
 }
@@ -272,7 +286,11 @@ pub fn ui_on_top(st: State<AppState>, on: bool) {
 }
 
 #[tauri::command]
-pub fn ui_window(app: AppHandle, action: String) {
+pub fn ui_window(app: AppHandle, st: State<AppState>, action: String) {
+    if action == "focus" {
+        st.ui.focus_active();
+        return;
+    }
     if let Some(m) = app.get_webview_window("main") {
         let _ = match action.as_str() {
             "minimize" => m.minimize(),
@@ -284,7 +302,6 @@ pub fn ui_window(app: AppHandle, action: String) {
                 }
             }
             "close" => m.close(),
-            "focus" => m.set_focus(),
             _ => Ok(()),
         };
     }

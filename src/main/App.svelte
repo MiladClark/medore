@@ -16,7 +16,7 @@
   import Search from "./pages/Search.svelte";
   import Settings from "./pages/Settings.svelte";
   import { nav, go, back, root, type Page } from "../lib/nav.svelte";
-  import { player, P } from "../lib/player.svelte";
+  import { player, P, act } from "../lib/player.svelte";
   import { lib, movies, shows, music, videos } from "../lib/library.svelte";
   import { settings, set } from "../lib/settings.svelte";
   import { api, on, isSubtitle } from "../lib/api";
@@ -47,6 +47,17 @@
     nav.scrollEl = scrollEl;
   });
 
+  $effect(() => {
+    const on = player.mode;
+    document.body.classList.toggle("in-player", on);
+    if (on) {
+      ui.link = null;
+      ui.menu = null;
+      help = false;
+      dragging = false;
+    }
+  });
+
   function onSearch(q: string) {
     nav.query = q;
     if (q.trim() && nav.page !== "search") go("search");
@@ -60,7 +71,7 @@
         toggleQueue() {},
         toggleInfo() {},
         toggleShortcuts: () => (help = !help),
-        openSettings: () => api.uiPlayer(false),
+        openSettings: () => act.back(),
         openLink: () => emit("app://open-link"), // shown by the player controls
         osd() {},
       });

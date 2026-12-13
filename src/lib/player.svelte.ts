@@ -176,7 +176,10 @@ export const act = {
   fullscreen: (on?: boolean) => api.uiFullscreen(on),
   pip: (on?: boolean) => api.uiPip(on),
   onTop: (on: boolean) => api.uiOnTop(on),
-  back: () => api.uiPlayer(false),
+  back: () => {
+    if (!P.paused && P.hasVideo) api.set("pause", true);
+    return api.uiPlayer(false);
+  },
   stop: () => api.stop(),
   abLoop: () => api.cmd("ab-loop"),
   loopFile: () => api.set("loop-file", player.p["loop-file"] === "inf" || player.p["loop-file"] === true ? "no" : "inf"),

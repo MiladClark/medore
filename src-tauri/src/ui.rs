@@ -5,6 +5,7 @@
 //! their own window, like most players that embed libmpv.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde_json::json;
@@ -22,7 +23,8 @@ pub struct Ui {
     app: AppHandle,
     pub main_hwnd: isize,
     pub host: isize,
-    player: AtomicBool,
+    overlay_hwnd: isize,
+    player: Arc<AtomicBool>,
     pip: Mutex<Option<Saved>>,
     on_top: AtomicBool,
 }
@@ -32,10 +34,10 @@ impl Ui {
         let main = app.get_webview_window("main").ok_or("no main window")?;
         let main_hwnd = main.hwnd().map_err(|e| e.to_string())?.0 as isize;
         win::set_caption_colors(main_hwnd, 0x00080808, 0x00FFFFFF);
-        win::disable_alt_menu(main_hwnd);
+        win::clip_child_siblings(main_hwnd);
         let host = win::create_video_host(main_hwnd)?;
-        win::fit_video_host(host, main_hwnd);
-        WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("index.html#overlay".into()))
+        win::fit_video_host(host, main_hwnd, false);
+        let overlay = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("index.html#overlay".into()))
             .title("MEDORE")
             .transparent(true)
             .decorations(false)
@@ -48,7 +50,10 @@ impl Ui {
             .map_err(|e| e.to_string())?
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Ui { app: app.clone(), main_hwnd, host, player: AtomicBool::new(false), pip: Mutex::new(None), on_top: AtomicBool::new(false) })
+        let overlay_hwnd = overlay.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        let player = Arc::new(AtomicBool::new(false));
+        win::install_main_subclass(main_hwnd, host, overlay_hwnd, player.clone());
+        Ok(Ui { app: app.clone(), main_hwnd, host, overlay_hwnd, player, pip: Mutex::new(None), on_top: AtomicBool::new(false) })
     }
 
     fn main(&self) -> Option<WebviewWindow> {
@@ -64,14 +69,34 @@ impl Ui {
 
     /// Keep the video host and the controls exactly over the client area.
     pub fn sync(&self) {
-        win::fit_video_host(self.host, self.main_hwnd);
-        if self.in_player() {
-            win::raise_video_host(self.host);
+        if win::is_minimized(self.main_hwnd) {
+            return;
         }
-        let (Some(m), Some(o)) = (self.main(), self.overlay()) else { return };
-        if let (Ok(p), Ok(s)) = (m.inner_position(), m.inner_size()) {
-            let _ = o.set_position(Position::Physical(p));
-            let _ = o.set_size(Size::Physical(s));
+        let on = self.in_player();
+        win::fit_video_host(self.host, self.main_hwnd, on);
+        win::sync_overlay(self.main_hwnd, self.overlay_hwnd);
+    }
+
+    /// Keep the controls window over the main window during pure moves
+    /// without re-sizing or touching the child video host.
+    pub fn sync_overlay_only(&self) {
+        if win::is_minimized(self.main_hwnd) {
+            return;
+        }
+        if self.in_player() {
+            win::sync_overlay(self.main_hwnd, self.overlay_hwnd);
+        }
+    }
+
+    pub fn focus_active(&self) {
+        if self.in_player() {
+            if let Some(o) = self.overlay() {
+                let _ = o.set_focus();
+                return;
+            }
+        }
+        if let Some(m) = self.main() {
+            let _ = m.set_focus();
         }
     }
 
@@ -80,17 +105,25 @@ impl Ui {
         if was == on {
             if on {
                 self.sync();
+                if let Some(o) = self.overlay() {
+                    let _ = o.set_focus();
+                }
             }
             return;
         }
         if on {
+            let _ = self.app.emit("ui://mode", json!({ "player": true }));
+            win::clip_child_siblings(self.main_hwnd);
+            win::fit_video_host(self.host, self.main_hwnd, true);
             win::show_video_host(self.host, true);
-            self.sync();
+            win::paint_now(self.host);
+            win::sync_overlay(self.main_hwnd, self.overlay_hwnd);
             if let Some(o) = self.overlay() {
                 let _ = o.show();
                 if self.on_top.load(Ordering::Acquire) {
                     let _ = o.set_always_on_top(true);
                 }
+                let _ = o.set_focus();
             }
         } else {
             if self.pip.lock().is_some() {
@@ -101,15 +134,16 @@ impl Ui {
                     let _ = m.set_fullscreen(false);
                 }
             }
-            win::show_video_host(self.host, false);
             if let Some(o) = self.overlay() {
                 let _ = o.hide();
             }
+            let _ = self.app.emit("ui://mode", json!({ "player": false }));
+            win::show_video_host(self.host, false);
+            win::fit_video_host(self.host, self.main_hwnd, false);
             if let Some(m) = self.main() {
                 let _ = m.set_focus();
             }
         }
-        let _ = self.app.emit("ui://mode", json!({ "player": on }));
     }
 
     pub fn fullscreen(&self) -> bool {

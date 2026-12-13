@@ -113,6 +113,7 @@ const fa: Record<string, string> = {
   Delay: "تأخیر",
   Descending: "نزولی",
   "Double-click for full screen": "تمام‌صفحه با دوبار کلیک",
+  "Double-click left / right": "دوبار کلیک چپ / راست",
   "Download posters": "دریافت پوستر",
   "Drag to reorder": "برای جابه‌جایی بکشید",
   "Drop files or a folder to play": "فایل‌ها یا یک پوشه را رها کنید تا پخش شود",

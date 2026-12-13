@@ -34,14 +34,14 @@
 {:else if view === "albums" && !album}
   <div class="albums">
     {#each albumList as a (a.key)}
-      <button class="album" onclick={() => (openAlbum = a.key)} oncontextmenu={(e) => (e.preventDefault(), openMenu([{ label: t("Play album"), icon: "play", onSelect: () => playList(a.tracks, 0) }], { x: e.clientX, y: e.clientY }))}>
+      <div class="album" role="button" tabindex="0" onclick={() => (openAlbum = a.key)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), (openAlbum = a.key))} oncontextmenu={(e) => (e.preventDefault(), openMenu([{ label: t("Play album"), icon: "play", onSelect: () => playList(a.tracks, 0) }], { x: e.clientX, y: e.clientY }))}>
         <div class="art">
           {#if a.art}<img src={fileSrc(a.art)} alt="" loading="lazy" />{:else}<Icon name="music" size={34} stroke={1.3} />{/if}
-          <span class="play" role="button" tabindex="-1" onclick={(e) => (e.stopPropagation(), playList(a.tracks, 0))} onkeydown={() => {}}><Icon name="play" size={20} fill /></span>
+          <button class="play" type="button" aria-label={t("Play album")} onclick={(e) => (e.stopPropagation(), playList(a.tracks, 0))}><Icon name="play" size={20} fill /></button>
         </div>
         <div class="an ellipsis"><bdi>{a.name || t("Unknown album")}</bdi></div>
         <div class="aa ellipsis muted"><bdi>{a.artist || tn("{n} song", "{n} songs", a.tracks.length)}</bdi></div>
-      </button>
+      </div>
     {/each}
   </div>
 {:else}
@@ -86,6 +86,7 @@
   .album {
     text-align: start;
     min-width: 0;
+    border-radius: var(--r-l);
   }
   .art {
     position: relative;
